@@ -171,13 +171,11 @@ class _NetworkSectionState extends State<_NetworkSection> {
   var isLoadingFolders = true;
   bool? localIsFavorite;
   final Map<String, bool> _itemLoading = {};
-  late List<double> _skeletonWidths;
 
   @override
   void initState() {
     super.initState();
     localIsFavorite = widget.isFavorite;
-    _skeletonWidths = List.generate(3, (_) => 0.3 + math.Random().nextDouble() * 0.5);
     if (widget.comicSource.favoriteData!.loadFolders != null) {
       loadFolders();
     } else {
@@ -213,59 +211,13 @@ class _NetworkSectionState extends State<_NetworkSection> {
     }
   }
 
-  Widget _buildLoadingSkeleton() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          child: Text(
-            "Network Favorites".tl,
-            style: ts.s14.copyWith(
-              fontWeight: FontWeight.w600,
-              color: context.colorScheme.primary,
-            ),
-          ),
-        ),
-        Shimmer(
-          child: Column(
-            children: List.generate(3, (index) {
-              return ListTile(
-                title: Container(
-                  height: 20,
-                  width: double.infinity,
-                  margin: const EdgeInsets.only(right: 16),
-                  child: FractionallySizedBox(
-                    widthFactor: _skeletonWidths[index],
-                    alignment: Alignment.centerLeft,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: context.colorScheme.surfaceContainerLow,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                    ),
-                  ),
-                ),
-                trailing: Container(
-                  height: 28,
-                  width: 60 + (index * 2),
-                  decoration: BoxDecoration(
-                    color: context.colorScheme.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-              );
-            }),
-          ),
-        ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     if (isLoadingFolders) {
-      return _buildLoadingSkeleton();
+      return const Padding(
+        padding: EdgeInsets.all(24),
+        child: Center(child: ExpressiveLoadingIndicator()),
+      );
     }
 
     bool isMultiFolder = widget.comicSource.favoriteData!.loadFolders != null;
@@ -315,7 +267,7 @@ class _NetworkSectionState extends State<_NetworkSection> {
               ? const SizedBox(
                   width: 20,
                   height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: ExpressiveLoadingIndicator(size: 20),
                 )
               : _HoverButton(
                   isFavorite: isFavorite,
@@ -398,7 +350,7 @@ class _NetworkSectionState extends State<_NetworkSection> {
                 ? const SizedBox(
                     width: 20,
                     height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: ExpressiveLoadingIndicator(size: 20),
                   )
                 : _HoverButton(
                     isFavorite: isAdded,
@@ -599,7 +551,7 @@ class _HoverButtonState extends State<_HoverButton> {
       onEnter: widget.enabled ? (_) => setState(() => isHovered = true) : null,
       onExit: widget.enabled ? (_) => setState(() => isHovered = false) : null,
       child: GestureDetector(
-        onTap: widget.enabled ? widget.onTap : null,
+        onTap: widget.enabled ? AppHaptics.withTap(widget.onTap) : null,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),

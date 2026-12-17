@@ -12,6 +12,8 @@ import android.os.Environment
 import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
+import androidx.activity.BackEventCompat
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContract
@@ -22,7 +24,10 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import dev.flutter.packages.file_selector_android.FileUtils
+import io.flutter.embedding.android.FlutterFragment
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -33,6 +38,12 @@ import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : FlutterFragmentActivity() {
+    override fun createFlutterFragment(): FlutterFragment {
+        val fragment = super.createFlutterFragment()
+        if (Build.VERSION.SDK_INT < 34) return fragment
+        return PredictiveBackFragment().apply { arguments = fragment.arguments }
+    }
+
     var volumeListen = VolumeListen()
     var listening = false
 
@@ -45,7 +56,30 @@ class MainActivity : FlutterFragmentActivity() {
 
     private var textShareHandler: ((String) -> Unit)? = null
 
+    private val followNotifications by lazy { FollowNotifications(applicationContext) }
+    private var followChannel: MethodChannel? = null
+    private var workerChannel: MethodChannel? = null
+    private var scanResult: MethodChannel.Result? = null
+    private val pairScanner = registerForActivityResult(ScanContract()) { scan ->
+        scanResult?.success(scan.contents)
+        scanResult = null
+    }
+    private var openUpdates = false
+    private var notificationPermissionResult: MethodChannel.Result? = null
+    private val notificationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val result = notificationPermissionResult
+        notificationPermissionResult = null
+        result?.success(followNotifications.setEnabled(granted))
+    }
+
+    private fun isUpdateTap(intent: Intent): Boolean =
+        intent.component?.className == FollowNotifications.OPEN_ACTIVITY &&
+            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        openUpdates = savedInstanceState?.getBoolean("openUpdates") ?: isUpdateTap(intent)
         super.onCreate(savedInstanceState)
 
         if (intent?.action == Intent.ACTION_SEND) {
@@ -57,8 +91,17 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("openUpdates", openUpdates)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (isUpdateTap(intent)) {
+            openUpdates = true
+            followChannel?.invokeMethod("openUpdates", null)
+        }
         if (intent.action == Intent.ACTION_SEND) {
             if (intent.type == "text/plain") {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -104,12 +147,96 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         GeneratedPluginRegistrant.registerWith(flutterEngine)
+        workerChannel = FollowWorker.attach(flutterEngine)
+        followChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger, "revenera/follow_notifications"
+        ).apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "schedule" -> {
+                        FollowWorker.schedule(applicationContext, call.arguments == true && followNotifications.needsWorker)
+                        result.success(null)
+                    }
+                    "scanServer" -> {
+                        if (scanResult != null || followNotifications.hasPairing) {
+                            result.success(null)
+                        } else {
+                            scanResult = result
+                            pairScanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                .setBeepEnabled(false).setBarcodeImageEnabled(false).setOrientationLocked(false))
+                        }
+                    }
+                    "matchesProject" -> result.success(FollowMessaging.configured &&
+                        call.arguments == FollowMessaging.projectId)
+                    "importFcmPair" -> {
+                        val client = application as? FcmPairing
+                        val data = call.arguments as? Map<*, *>
+                        if (client == null || data?.get("transport") != "fcm" || followNotifications.hasPairing) {
+                            result.success(false)
+                        } else {
+                            startContractForResult(ActivityResultContracts.OpenDocument(), arrayOf("application/json", "text/plain")) { uri ->
+                                if (uri == null) result.success(null)
+                                else client.importPair(uri, data, result::success)
+                            }
+                        }
+                    }
+                    "savePair" -> result.success(followNotifications.savePair(call.arguments))
+                    "serverMode" -> result.success(followNotifications.selectServer(call.arguments == true))
+                    "forgetPair" -> result.success(followNotifications.forgetPair())
+                    "setEnabled" -> {
+                        val enable = call.arguments as? Boolean
+                        if (enable == null) {
+                            result.error("invalid_argument", "Expected a boolean", null)
+                        } else if (enable && followNotifications.needsPermission) {
+                            if (notificationPermissionResult == null) {
+                                notificationPermissionResult = result
+                                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                result.success(false)
+                            }
+                        } else {
+                            notificationPermissionResult?.success(false)
+                            notificationPermissionResult = null
+                            result.success(followNotifications.setEnabled(enable))
+                        }
+                    }
+                    "registration" -> followNotifications.registration(result::success)
+                    "consumeRemote" -> result.success(followNotifications.consumeRemote())
+                    "fingerprint" -> followNotifications.fingerprint(result::success)
+                    "prepare" -> {
+                        val args = call.arguments as? Map<*, *>
+                        val id = args?.get("eventId") as? String ?: ""
+                        val count = args?.get("count") as? Int ?: -1
+                        followNotifications.prepare(id, count, result::success)
+                    }
+                    "takeOpen" -> {
+                        val pending = openUpdates
+                        openUpdates = false
+                        result.success(pending)
+                    }
+                    else -> followNotifications.handleBackgroundCall(call, result)
+                }
+            }
+        }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "venera/method_channel"
         ).setMethodCallHandler { call, res ->
             when (call.method) {
-                "getProxy" -> res.success(getProxy())
+                "androidEdition" -> res.success(getString(R.string.build_edition))
+                "getLauncherIcons", "setLauncherIcon" -> {
+                    try {
+                        val icons = LauncherIcons(applicationContext)
+                        if (call.method == "getLauncherIcons") {
+                            res.success(icons.options())
+                        } else {
+                            res.success(icons.select(call.arguments as? String))
+                        }
+                    } catch (e: RuntimeException) {
+                        res.error("launcher_icon", e.message, null)
+                    }
+                }
+                "getProxy" -> res.success(systemProxy())
                 "setScreenOn" -> {
                     val set = call.argument<Boolean>("set") ?: false
                     if (set) {
@@ -192,14 +319,13 @@ class MainActivity : FlutterFragmentActivity() {
             })
     }
 
-    private fun getProxy(): String {
-        val host = System.getProperty("http.proxyHost")
-        val port = System.getProperty("http.proxyPort")
-        return if (host != null && port != null) {
-            "$host:$port"
-        } else {
-            "No Proxy"
-        }
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        FollowWorker.detach(workerChannel)
+        workerChannel = null
+        followChannel?.setMethodCallHandler(null)
+        followChannel = null
+        scanResult = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -416,3 +542,56 @@ class VolumeListen {
     }
 }
 
+// Flutter 3.41's FlutterFragment callback only handles the final press.
+// Register after it so AndroidX delivers the entire gesture to one callback.
+@androidx.annotation.RequiresApi(34)
+class PredictiveBackFragment : FlutterFragment() {
+    private val backCallback = object : OnBackPressedCallback(false) {
+        private var started = false
+
+        override fun handleOnBackStarted(backEvent: BackEventCompat) {
+            val engine = flutterEngine ?: return
+            engine.backGestureChannel.startBackGesture(backEvent.toBackEvent())
+            started = true
+        }
+
+        override fun handleOnBackProgressed(backEvent: BackEventCompat) {
+            if (started) flutterEngine?.backGestureChannel?.updateBackGestureProgress(backEvent.toBackEvent())
+        }
+
+        override fun handleOnBackCancelled() {
+            if (started) flutterEngine?.backGestureChannel?.cancelBackGesture()
+            started = false
+        }
+
+        override fun handleOnBackPressed() {
+            if (started) {
+                started = false
+                flutterEngine?.backGestureChannel?.commitBackGesture()
+            } else {
+                this@PredictiveBackFragment.onBackPressed()
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        backCallback.isEnabled = backCallbackState
+        requireActivity().onBackPressedDispatcher.addCallback(this, backCallback)
+    }
+
+    override fun setFrameworkHandlesBack(frameworkHandlesBack: Boolean) {
+        super.setFrameworkHandlesBack(frameworkHandlesBack)
+        backCallback.isEnabled = frameworkHandlesBack
+    }
+
+    override fun popSystemNavigator(): Boolean {
+        // FlutterFragment temporarily disables its own callback during dispatch.
+        backCallback.isEnabled = false
+        return try {
+            super.popSystemNavigator()
+        } finally {
+            backCallback.isEnabled = backCallbackState
+        }
+    }
+}

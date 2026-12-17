@@ -1,3 +1,15 @@
+// rhttp 0.15.1 bundles a CargoKit task that still calls Project.exec.
+// Delegate just that plugin's calls to Gradle 9's injected execution service.
+abstract class CargoKitServices {
+    @javax.inject.Inject
+    abstract org.gradle.process.ExecOperations getExecOperations()
+}
+
+// CI and local builds provide the JDK. Keep the daemon criteria vendor-neutral.
+tasks.named("updateDaemonJvm") {
+    toolchainPlatforms = []
+}
+
 allprojects {
     repositories {
         google()
@@ -11,6 +23,20 @@ subprojects {
 }
 subprojects {
     project.evaluationDependsOn(":app")
+    if (project.name == "rhttp") {
+        def service = project.objects.newInstance(CargoKitServices).execOperations
+        project.ext.exec = { Closure spec -> service.exec(spec) }
+    }
+    // Compile the older native plugins against the same API level as the app.
+    if (project.name in ["flutter_7zip", "flutter_saf", "rhttp", "zip_flutter"]) {
+        project.plugins.withId("com.android.library") {
+            project.androidComponents.finalizeDsl { dsl ->
+                def app = rootProject.project(":app").android
+                dsl.compileSdk = app.compileSdk
+                dsl.ndkVersion = app.ndkVersion
+            }
+        }
+    }
 }
 
 tasks.register("clean", Delete) {

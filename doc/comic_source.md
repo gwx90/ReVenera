@@ -2,44 +2,35 @@
 
 ## Introduction
 
-Venera is a comic reader that can read comics from various sources. 
-
-All comic sources are written in javascript. 
-Venera uses [flutter_qjs](https://github.com/wgh136/flutter_qjs) as js engine which is forked from [ekibun](https://github.com/ekibun/flutter_qjs).
-
-This document will describe how to write a comic source for Venera.
+ReVenera supports Venera JavaScript sources through [flutter_qjs](https://github.com/venera-app/flutter_qjs), a fork of [ekibun/flutter_qjs](https://github.com/ekibun/flutter_qjs). The bridge lives in [assets/init.js](../assets/init.js).
 
 ## Comic Source List
 
-Venera can display a list of comic sources in the app.
+Open **Comic Source** and choose **Venera Original** or **Community**. Both catalogs have searchable metadata in [assets/catalogs](../assets/catalogs). The app reads this local index while refreshing the selected catalog. The [Venera catalog](https://github.com/venera-app/venera-configs) uses [jsDelivr](https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/index.json) with a [GitHub Raw mirror](https://raw.githubusercontent.com/venera-app/venera-configs/main/index.json). The [community catalog](https://github.com/Souitou-iop/venerax-configs-enhanced) uses [Souitou-iop's index](https://raw.githubusercontent.com/Souitou-iop/venerax-configs-enhanced/main/index.json). You can also enter a custom HTTP or HTTPS index URL. Prefer HTTPS.
 
-You can use the following repo url:
-```
-https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/index.json
-```
-The repo is maintained by the Venera team.
+To refresh the bundled catalog files before a release, keep each index separate and copy only `name`, `key`, `version`, `fileName` and any explicit `url`. Keep pinned URLs intact. Run `flutter test test/source_catalog_test.dart test/reader_ui_test.dart` to check parsing, offline browsing and switching between catalogs.
 
-> The link is a mirror of the original repo. To contribute your comic source, please visit the [original repo](https://github.com/venera-app/venera-configs)
+The app saves the catalog address after successfully loading the JSON. A catalog check reads metadata only. Installing or updating a source executes JavaScript. Review the publisher and script URL first, especially when switching catalogs.
 
-You should provide a repository url to let the app load the comic source list.
-The url should point to a JSON file that contains the list of comic sources.
-
-The JSON file should have the following format:
+A catalog is a JSON array of entries.
 
 ```json
 [
   {
-    "name": "Source Name",
-    "url": "https://example.com/source.js",
-    "filename": "Relative path to the source file",
-    "version": "1.0.0",
-    "description": "A brief description of the source"
+    "key": "example",
+    "name": "Example",
+    "version": "1.2.0",
+    "fileName": "sources/example.js",
+    "description": "Optional description"
   }
 ]
 ```
 
-Only one of `url` and `filename` should be provided.
-The description field is optional.
+- Use a unique `key` that matches the JavaScript source. Use letters, digits and underscores. Start with a letter or underscore.
+- Set `version` to the script version, such as `1.2.0`. Bump it when publishing an update.
+- Resolve `fileName` relative to the index URL on the same origin. Legacy `filename` also works. An absolute HTTP(S) `url` takes priority over either field and may point to a pinned release.
+- The app skips malformed records. Duplicate valid keys or a nonempty list with no valid records cause the load to fail.
+- During an update, the replacement must match the installed key and meet both the advertised and installed versions. ReVenera stages the file in the source directory and preserves the previous script if parsing fails. These checks do not sandbox script execution.
 
 ## Create a Comic Source
 

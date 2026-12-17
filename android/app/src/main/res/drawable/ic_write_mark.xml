@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="1254" android:viewportHeight="1254">
+    <!-- The pencil and the two chevrons use negative space for the themed mask. -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M205,370 C205,294 307,272 342,347 L604,859 Q532,831 483,892 L214,404 Q205,387 205,370 Z M492,910 Q531,858 596,879 L572,995 Q571,1006 564,998 Z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M398,350 C377,305 441,277 466,325 L626,640 L785,322 C808,277 874,304 853,354 L660,730 C646,760 606,760 592,730 Z" />
+    <path android:fillColor="#88F5CB" android:fillType="evenOdd"
+        android:pathData="M606,925 L884,354 C912,286 999,279 1037,344 Q1061,383 1035,428 L738,917 L660,1000 C621,1036 573,992 606,925 Z
+            M932,358 Q940,351 946,360 Q952,367 945,374 L918,395 L945,416 Q952,423 945,431 Q938,437 930,430 L897,403 Q889,395 897,387 Z
+            M982,358 Q974,351 968,360 Q962,367 969,374 L996,395 L969,416 Q962,423 969,431 Q976,437 984,430 L1017,403 Q1025,395 1017,387 Z" />
+</vector>

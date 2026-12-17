@@ -90,7 +90,7 @@ class _AppbarState extends State<Appbar> {
               Tooltip(
                 message: "Back".tl,
                 child: IconButton(
-                  icon: const Icon(Icons.arrow_back),
+                  icon: const Icon(Icons.arrow_back_rounded),
                   onPressed: () => Navigator.maybePop(context),
                 ),
               ),
@@ -99,7 +99,7 @@ class _AppbarState extends State<Appbar> {
           ),
           Expanded(
             child: DefaultTextStyle(
-              style: DefaultTextStyle.of(context).style.copyWith(fontSize: 20),
+              style: Theme.of(context).textTheme.titleLarge!,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               child: widget.title,
@@ -203,7 +203,7 @@ class _MySliverAppBarDelegate extends SliverPersistentHeaderDelegate {
                 ? Tooltip(
                     message: "Back".tl,
                     child: IconButton(
-                      icon: const Icon(Icons.arrow_back),
+                      icon: const Icon(Icons.arrow_back_rounded),
                       onPressed: () => Navigator.maybePop(context),
                     ),
                   )
@@ -213,7 +213,7 @@ class _MySliverAppBarDelegate extends SliverPersistentHeaderDelegate {
         ),
         Expanded(
           child: DefaultTextStyle(
-            style: DefaultTextStyle.of(context).style.copyWith(fontSize: 20),
+            style: Theme.of(context).textTheme.titleLarge!,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             child: title,
@@ -290,248 +290,242 @@ class AppTabBar extends StatefulWidget {
 }
 
 class _AppTabBarState extends State<AppTabBar> {
-  late TabController _controller;
-
-  late List<GlobalKey> keys;
-
-  static const _kTabHeight = 48.0;
-
-  static const tabPadding = EdgeInsets.symmetric(horizontal: 6, vertical: 6);
-
-  static const tabRadius = 8.0;
-
-  _IndicatorPainter? painter;
-
-  var scrollController = ScrollController();
-
-  var tabBarKey = GlobalKey();
-
-  var offsets = <double>[];
+  TabController? _controller;
+  final _scroll = ScrollController();
+  final _keys = <GlobalKey>[];
+  final _bounds = <Rect>[];
+  int? _index;
 
   @override
-  void initState() {
-    keys = widget.tabs.map((e) => GlobalKey()).toList();
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncController();
+  }
+
+  @override
+  void didUpdateWidget(AppTabBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncController();
+  }
+
+  void _syncController() {
+    final next = widget.controller ?? DefaultTabController.of(context);
+    final length = widget.tabs.length;
+    if (_controller == next && length == _keys.length) return;
+    _controller?.removeListener(_onTabChanged);
+    if (_controller == null) {
+      final saved = PageStorage.maybeOf(context)?.readState(context);
+      if (saved is int && saved >= 0 && saved < length && saved < next.length) {
+        next.index = saved;
+      }
+    }
+    _controller = next;
+    _index = next.index;
+    next.addListener(_onTabChanged);
+    if (_keys.length > length) _keys.removeRange(length, _keys.length);
+    while (_keys.length < length) {
+      _keys.add(GlobalKey());
+    }
+    _revealTab(animate: false);
+  }
+
+  void _onTabChanged() {
+    final index = _controller!.index;
+    if (_index == index) return;
+    _index = index;
+    PageStorage.maybeOf(context)?.writeState(context, index);
+    _revealTab(animate: true);
+  }
+
+  void _revealTab({required bool animate}) {
+    // Use the horizontal position only. A tab in a dialog or sliver must
+    // never scroll its enclosing page when the controller changes.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final index = _controller!.index;
+      if (index >= _keys.length) return;
+      final tab = _keys[index].currentContext?.findRenderObject();
+      if (tab == null) return;
+      _scroll.position.ensureVisible(
+        tab,
+        alignment: .5,
+        duration: animate ? _choiceDuration(context) : Duration.zero,
+        curve: Curves.easeOutCubic,
+      );
+    });
   }
 
   @override
   void dispose() {
+    _controller?.removeListener(_onTabChanged);
+    _scroll.dispose();
     super.dispose();
-  }
-
-  PageStorageBucket get bucket => PageStorage.of(context);
-
-  @override
-  void didChangeDependencies() {
-    _controller = widget.controller ?? DefaultTabController.of(context);
-    initPainter();
-    super.didChangeDependencies();
-    var prevIndex = bucket.readState(context) as int?;
-    if (prevIndex != null &&
-        prevIndex != _controller.index &&
-        prevIndex >= 0 &&
-        prevIndex < widget.tabs.length) {
-      _controller.index = prevIndex;
-    }
-    _controller.animation!.addListener(onTabChanged);
-  }
-
-  @override
-  void didUpdateWidget(covariant AppTabBar oldWidget) {
-    if (widget.controller != oldWidget.controller) {
-      _controller = widget.controller ?? DefaultTabController.of(context);
-      _controller.animation!.addListener(onTabChanged);
-      initPainter();
-    }
-    super.didUpdateWidget(oldWidget);
-  }
-
-  void initPainter() {
-    var old = painter;
-    painter = _IndicatorPainter(
-      controller: _controller,
-      color: context.colorScheme.primary,
-      padding: tabPadding,
-      radius: tabRadius,
-    );
-    if (old != null && old.offsets != null && old.itemHeight != null) {
-      painter!.update(old.offsets!, old.itemHeight!);
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller.animation ?? _controller,
-      builder: buildTabBar,
-    );
-  }
-
-  void _tabLayoutCallback(List<double> offsets, double itemHeight) {
-    painter!.update(offsets, itemHeight);
-    this.offsets = offsets;
-  }
-
-  Widget buildTabBar(BuildContext context, Widget? _) {
-    var child = SmoothScrollProvider(
-      controller: scrollController,
-      builder: (context, controller, physics) {
-        return SingleChildScrollView(
-          key: const PageStorageKey('scroll'),
-          scrollDirection: Axis.horizontal,
-          padding: EdgeInsets.zero,
-          controller: controller,
-          physics: physics is BouncingScrollPhysics
-              ? const ClampingScrollPhysics()
-              : physics,
-          child: CustomPaint(
-            painter: painter,
-            child: _TabRow(
-              callback: _tabLayoutCallback,
-              children: List.generate(widget.tabs.length, buildTab)
-                ..addIfNotNull(widget.actionButton?.padding(tabPadding)),
-            ),
-          ).paddingHorizontal(4),
-        );
-      },
-    );
+    if (widget.tabs.isEmpty) return const SizedBox.shrink();
+    final colors = context.colorScheme;
+    final label = Theme.of(context).textTheme.labelLarge!;
+    final lineHeight =
+        MediaQuery.textScalerOf(context).scale(label.fontSize!) *
+        (label.height ?? 1.5);
+    var height = kMinInteractiveDimension;
+    for (final tab in widget.tabs) {
+      final stacked =
+          tab.icon != null && (tab.text != null || tab.child != null);
+      final extra = stacked ? 24 + (tab.iconMargin?.vertical ?? 2.0) : 0.0;
+      height = math.max(
+        height,
+        math.max(tab.preferredSize.height, lineHeight + extra + 16),
+      );
+    }
     return Container(
-      key: tabBarKey,
-      height: _kTabHeight,
+      height: height.ceilToDouble(),
       width: double.infinity,
-      decoration: widget.withUnderLine
+      foregroundDecoration: widget.withUnderLine
           ? BoxDecoration(
               border: Border(
-                bottom: BorderSide(
-                  color: context.colorScheme.outlineVariant,
-                  width: 0.6,
-                ),
+                bottom: BorderSide(color: colors.outlineVariant, width: .6),
               ),
             )
           : null,
-      child: widget.tabs.isEmpty ? const SizedBox() : child,
-    );
-  }
-
-  int? previousIndex;
-
-  void onTabChanged() {
-    final int i = _controller.index;
-    if (i == previousIndex) {
-      return;
-    }
-    updateScrollOffset(i);
-    previousIndex = i;
-    bucket.writeState(context, i);
-  }
-
-  void updateScrollOffset(int i) {
-    // try to scroll to center the tab
-    final RenderBox tabBarBox =
-        tabBarKey.currentContext!.findRenderObject() as RenderBox;
-    final double tabLeft = offsets[i];
-    final double tabRight = offsets[i + 1];
-    final double tabWidth = tabRight - tabLeft;
-    final double tabCenter = tabLeft + tabWidth / 2;
-    final double tabBarWidth = tabBarBox.size.width;
-    double scrollOffset = tabCenter - tabBarWidth / 2;
-    if (scrollOffset == scrollController.offset) {
-      return;
-    }
-    scrollOffset = scrollOffset.clamp(
-      0.0,
-      scrollController.position.maxScrollExtent,
-    );
-    scrollController.animateTo(
-      scrollOffset,
-      duration: const Duration(milliseconds: 200),
-      curve: Curves.easeInOut,
-    );
-  }
-
-  void onTabClicked(int i) {
-    _controller.animateTo(i);
-  }
-
-  Widget buildTab(int i) {
-    return InkWell(
-      onTap: () => onTabClicked(i),
-      borderRadius: BorderRadius.circular(tabRadius),
-      child: KeyedSubtree(
-        key: keys[i],
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: DefaultTextStyle(
-            style: DefaultTextStyle.of(context).style.copyWith(
-                  color: i == _controller.animation?.value.round()
-                      ? context.colorScheme.primary
-                      : context.colorScheme.onSurface,
-                  fontWeight: FontWeight.w500,
+      child: SmoothScrollProvider(
+        controller: _scroll,
+        builder: (context, scroll, physics) => SingleChildScrollView(
+          key: const PageStorageKey('scroll'),
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          controller: scroll,
+          physics: physics is BouncingScrollPhysics
+              ? const ClampingScrollPhysics()
+              : physics,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildTabs(context),
+              if (widget.actionButton != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Center(child: widget.actionButton),
                 ),
-            child: widget.tabs[i],
+            ],
           ),
         ),
       ),
-    ).padding(tabPadding);
+    );
+  }
+
+  Widget _buildTabs(BuildContext context) {
+    final controller = _controller!;
+    return Semantics(
+      role: ui.SemanticsRole.tabBar,
+      container: true,
+      explicitChildNodes: true,
+      child: CustomPaint(
+        painter: _IndicatorPainter(
+          controller: controller,
+          color: context.colorScheme.secondaryContainer,
+          bounds: _bounds,
+          reduced: MediaQuery.disableAnimationsOf(context),
+        ),
+        // Only the indicator repaints on every frame of a swipe.
+        child: ListenableBuilder(
+          listenable: controller,
+          builder: (context, _) => _TabRow(
+            bounds: _bounds,
+            children: [
+              for (final (i, tab) in widget.tabs.indexed)
+                _buildTab(context, tab, i, i == controller.index),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTab(BuildContext context, Tab tab, int index, bool selected) {
+    final colors = context.colorScheme;
+    final foreground = selected
+        ? colors.onSecondaryContainer
+        : colors.onSurfaceVariant;
+    return Semantics(
+      key: _keys[index],
+      role: ui.SemanticsRole.tab,
+      selected: selected,
+      label: MaterialLocalizations.of(
+        context,
+      ).tabLabel(tabIndex: index + 1, tabCount: widget.tabs.length),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          // The moving indicator already provides feedback. Ink would paint a
+          // second pill at the destination before the indicator arrives.
+          splashFactory: NoSplash.splashFactory,
+          highlightColor: Colors.transparent,
+          customBorder: const StadiumBorder(),
+          onTap: () {
+            AppHaptics.select();
+            _controller!.animateTo(
+              index,
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : null,
+            );
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            child: DefaultTextStyle(
+              style: Theme.of(context).textTheme.labelLarge!.copyWith(
+                color: foreground,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              ),
+              child: IconTheme.merge(
+                data: IconThemeData(color: foreground),
+                child: tab,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
-typedef _TabRenderCallback = void Function(
-  List<double> offsets,
-  double itemHeight,
-);
-
 class _TabRow extends Row {
-  const _TabRow({required this.callback, required super.children});
-
-  final _TabRenderCallback callback;
-
-  @override
-  RenderFlex createRenderObject(BuildContext context) {
-    return _RenderTabFlex(
-        direction: Axis.horizontal,
+  const _TabRow({required this.bounds, required super.children})
+    : super(
         mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.start,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        textDirection: Directionality.of(context),
-        verticalDirection: VerticalDirection.down,
-        callback: callback);
-  }
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+      );
+
+  final List<Rect> bounds;
 
   @override
-  void updateRenderObject(BuildContext context, _RenderTabFlex renderObject) {
-    super.updateRenderObject(context, renderObject);
-    renderObject.callback = callback;
-  }
+  RenderFlex createRenderObject(BuildContext context) =>
+      _RenderTabFlex(textDirection: Directionality.of(context), bounds: bounds);
 }
 
 class _RenderTabFlex extends RenderFlex {
-  _RenderTabFlex({
-    required super.direction,
-    required super.mainAxisSize,
-    required super.mainAxisAlignment,
-    required super.crossAxisAlignment,
-    required TextDirection super.textDirection,
-    required super.verticalDirection,
-    required this.callback,
-  });
+  _RenderTabFlex({required super.textDirection, required this.bounds})
+    : super(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+      );
 
-  _TabRenderCallback callback;
+  final List<Rect> bounds;
 
   @override
   void performLayout() {
     super.performLayout();
+    bounds.clear();
     RenderBox? child = firstChild;
-    final List<double> xOffsets = <double>[];
     while (child != null) {
-      final FlexParentData childParentData =
-          child.parentData! as FlexParentData;
-      xOffsets.add(childParentData.offset.dx);
-      assert(child.parentData == childParentData);
-      child = childParentData.nextSibling;
+      final parentData = child.parentData! as FlexParentData;
+      bounds.add(parentData.offset & child.size);
+      child = parentData.nextSibling;
     }
-    xOffsets.add(size.width);
-    callback(xOffsets, firstChild!.size.height);
   }
 }
 
@@ -539,112 +533,68 @@ class _IndicatorPainter extends CustomPainter {
   _IndicatorPainter({
     required this.controller,
     required this.color,
-    required this.padding,
-    this.radius = 4.0,
+    required this.bounds,
+    required this.reduced,
   }) : super(repaint: controller.animation);
 
   final TabController controller;
   final Color color;
-  final EdgeInsets padding;
-  final double radius;
-
-  List<double>? offsets;
-  double? itemHeight;
-  Rect? _currentRect;
-
-  void update(List<double> offsets, double itemHeight) {
-    this.offsets = offsets;
-    this.itemHeight = itemHeight;
-  }
-
-  int get maxTabIndex => offsets!.length - 2;
-
-  Rect indicatorRect(Size tabBarSize, int tabIndex) {
-    assert(offsets != null);
-    assert(offsets!.isNotEmpty);
-    assert(tabIndex >= 0);
-    assert(tabIndex <= maxTabIndex);
-    var (tabLeft, tabRight) = (offsets![tabIndex], offsets![tabIndex + 1]);
-
-    const horizontalPadding = 12.0;
-
-    var rect = Rect.fromLTWH(
-      tabLeft + padding.left + horizontalPadding,
-      _AppTabBarState._kTabHeight - 3.6,
-      tabRight - tabLeft - padding.horizontal - horizontalPadding * 2,
-      3,
-    );
-
-    return rect;
-  }
+  final List<Rect> bounds;
+  final bool reduced;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (offsets == null || itemHeight == null) {
-      return;
-    }
-    final double index = controller.index.toDouble();
-    final double value = controller.animation!.value;
-    final bool ltr = index > value;
-    final int from = (ltr ? value.floor() : value.ceil()).clamp(0, maxTabIndex);
-    final int to = (ltr ? from + 1 : from - 1).clamp(0, maxTabIndex);
-    final Rect fromRect = indicatorRect(size, from);
-    final Rect toRect = indicatorRect(size, to);
-    _currentRect = Rect.lerp(fromRect, toRect, (value - from).abs());
-    final Paint paint = Paint()..color = color;
-    final RRect rrect = RRect.fromRectAndCorners(_currentRect!,
-        topLeft: Radius.circular(radius), topRight: Radius.circular(radius));
-    canvas.drawRRect(rrect, paint);
+    if (bounds.isEmpty || controller.animation == null) return;
+    final position = reduced
+        ? controller.index.toDouble()
+        : controller.animation!.value;
+    final value = position.clamp(0.0, (bounds.length - 1).toDouble());
+    final from = bounds[value.floor()];
+    final to = bounds[value.ceil()];
+    final progress = value - value.floor();
+    // Stretch between the measured tab bounds, contracting to a pill at rest.
+    final distance = (controller.index - controller.previousIndex).abs();
+    final phase = controller.indexIsChanging && distance > 1
+        ? ((value - controller.previousIndex).abs() / distance).clamp(0.0, 1.0)
+        : progress;
+    final stretch = 12 * math.sin(math.pi * phase);
+    final rect = Rect.lerp(from, to, progress)!;
+    final indicator = Rect.fromLTRB(
+      rect.left + 2 - stretch,
+      rect.top + 5,
+      rect.right - 2 + stretch,
+      rect.bottom - 5,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(indicator, Radius.circular(indicator.height / 2)),
+      Paint()..color = color,
+    );
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) {
-    return false;
-  }
+  bool shouldRepaint(_IndicatorPainter oldDelegate) =>
+      controller != oldDelegate.controller ||
+      color != oldDelegate.color ||
+      reduced != oldDelegate.reduced;
 }
 
-class TabViewBody extends StatefulWidget {
-  /// Create a tab view body, which will show the child at the current tab index.
+class TabViewBody extends StatelessWidget {
+  /// Show the child at the current tab index without requiring a viewport.
   const TabViewBody({super.key, required this.children, this.controller});
 
   final List<Widget> children;
-
   final TabController? controller;
 
   @override
-  State<TabViewBody> createState() => _TabViewBodyState();
-}
-
-class _TabViewBodyState extends State<TabViewBody> {
-  late TabController _controller;
-
-  int _currentIndex = 0;
-
-  void updateIndex() {
-    if (_controller.index != _currentIndex) {
-      setState(() {
-        _currentIndex = _controller.index;
-      });
-    }
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _controller = widget.controller ?? DefaultTabController.of(context);
-    _currentIndex = _controller.index;
-    _controller.addListener(updateIndex);
-  }
-
-  @override
-  void dispose() {
-    super.dispose();
-    _controller.removeListener(updateIndex);
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return widget.children[_currentIndex];
+    final tabs = controller ?? DefaultTabController.of(context);
+    return ListenableBuilder(
+      listenable: tabs,
+      builder: (context, _) => Semantics(
+        role: ui.SemanticsRole.tabPanel,
+        child: children[tabs.index],
+      ),
+    );
   }
 }
 
@@ -674,7 +624,7 @@ abstract mixin class _SearchBarMixin {
   String getText();
 }
 
-class SliverSearchBar extends StatefulWidget {
+class SliverSearchBar extends StatelessWidget {
   const SliverSearchBar({
     super.key,
     required this.controller,
@@ -684,237 +634,159 @@ class SliverSearchBar extends StatefulWidget {
   });
 
   final SearchBarController controller;
-
-  final void Function(String)? onChanged;
-
+  final ValueChanged<String>? onChanged;
   final Widget? action;
-
   final FocusNode? focusNode;
 
   @override
-  State<SliverSearchBar> createState() => _SliverSearchBarState();
-}
-
-class _SliverSearchBarState extends State<SliverSearchBar>
-    with _SearchBarMixin {
-  late TextEditingController _editingController;
-
-  late SearchBarController _controller;
-
-  @override
-  void initState() {
-    _controller = widget.controller;
-    _controller._state = this;
-    _editingController = TextEditingController(text: _controller.currentText);
-    super.initState();
-  }
-
-  @override
-  void setText(String text) {
-    _editingController.text = text;
-  }
-
-  @override
-  String getText() {
-    return _editingController.text;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SliverPersistentHeader(
-      pinned: true,
-      delegate: _SliverSearchBarDelegate(
-        editingController: _editingController,
-        controller: _controller,
-        topPadding: MediaQuery.of(context).padding.top,
-        onChanged: widget.onChanged,
-        action: widget.action,
-        focusNode: widget.focusNode,
+  Widget build(BuildContext context) => SliverPersistentHeader(
+    pinned: true,
+    delegate: _SliverSearchBarDelegate(
+      AppSearchBar.heightOf(context),
+      AppSearchBar(
+        controller: controller,
+        onChanged: onChanged,
+        action: action,
+        focusNode: focusNode,
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _SliverSearchBarDelegate extends SliverPersistentHeaderDelegate {
-  final TextEditingController editingController;
+  const _SliverSearchBarDelegate(this.height, this.child);
 
-  final SearchBarController controller;
-
-  final double topPadding;
-
-  final void Function(String)? onChanged;
-
-  final Widget? action;
-
-  final FocusNode? focusNode;
-
-  const _SliverSearchBarDelegate({
-    required this.editingController,
-    required this.controller,
-    required this.topPadding,
-    this.onChanged,
-    this.action,
-    this.focusNode,
-  });
-
-  static const _kAppBarHeight = 52.0;
+  final double height;
+  final AppSearchBar child;
 
   @override
   Widget build(
-      BuildContext context, double shrinkOffset, bool overlapsContent) {
-    return Container(
-      height: _kAppBarHeight + topPadding,
-      width: double.infinity,
-      padding: EdgeInsets.only(top: topPadding),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        border: Border(
-          bottom: BorderSide(
-            color: Theme.of(context).colorScheme.outlineVariant,
-          ),
-        ),
-      ),
-      child: Row(
-        children: [
-          const SizedBox(width: 8),
-          const BackButton(),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: TextField(
-                focusNode: focusNode,
-                controller: editingController,
-                decoration: InputDecoration(
-                  hintText: "Search".tl,
-                  border: InputBorder.none,
-                ),
-                onSubmitted: (text) {
-                  controller.onSearch?.call(text);
-                },
-                onChanged: onChanged,
-              ),
-            ),
-          ),
-          ListenableBuilder(
-            listenable: editingController,
-            builder: (context, child) {
-              return editingController.text.isEmpty
-                  ? const SizedBox()
-                  : IconButton(
-                      iconSize: 20,
-                      icon: const Icon(Icons.clear),
-                      onPressed: () {
-                        editingController.clear();
-                        onChanged?.call("");
-                      },
-                    );
-            },
-          ),
-          if (action != null) action!,
-          const SizedBox(width: 8),
-        ],
-      ),
-    );
-  }
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) => child;
 
   @override
-  double get maxExtent => _kAppBarHeight + topPadding;
+  double get maxExtent => height;
 
   @override
-  double get minExtent => _kAppBarHeight + topPadding;
+  double get minExtent => height;
 
   @override
-  bool shouldRebuild(covariant SliverPersistentHeaderDelegate oldDelegate) {
-    return oldDelegate is! _SliverSearchBarDelegate ||
-        editingController != oldDelegate.editingController ||
-        controller != oldDelegate.controller ||
-        topPadding != oldDelegate.topPadding;
-  }
+  bool shouldRebuild(_SliverSearchBarDelegate oldDelegate) =>
+      height != oldDelegate.height || child != oldDelegate.child;
 }
 
 class AppSearchBar extends StatefulWidget {
-  const AppSearchBar({super.key, required this.controller, this.action});
+  const AppSearchBar({
+    super.key,
+    required this.controller,
+    this.action,
+    this.onChanged,
+    this.focusNode,
+  });
 
   final SearchBarController controller;
-
   final Widget? action;
+  final ValueChanged<String>? onChanged;
+  final FocusNode? focusNode;
+
+  static double heightOf(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodyLarge!;
+    final line =
+        MediaQuery.textScalerOf(context).scale(style.fontSize!) *
+        (style.height ?? 1.5);
+    return MediaQuery.paddingOf(context).top +
+        math.max(56, line.ceilToDouble() + 16);
+  }
 
   @override
   State<AppSearchBar> createState() => _SearchBarState();
 }
 
 class _SearchBarState extends State<AppSearchBar> with _SearchBarMixin {
-  late TextEditingController _editingController;
-
-  late SearchBarController _controller;
-
-  @override
-  void setText(String text) {
-    _editingController.text = text;
-  }
-
-  @override
-  String getText() {
-    return _editingController.text;
-  }
+  late final TextEditingController _editing;
+  FocusNode? _ownFocus;
+  FocusNode get _focus => widget.focusNode ?? (_ownFocus ??= FocusNode());
 
   @override
   void initState() {
-    _controller = widget.controller;
-    _controller._state = this;
-    _editingController = TextEditingController(text: _controller.currentText);
     super.initState();
+    _editing = TextEditingController(text: widget.controller.currentText);
+    widget.controller._state = this;
   }
 
   @override
+  void didUpdateWidget(AppSearchBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller == widget.controller) return;
+    if (oldWidget.controller._state == this) oldWidget.controller._state = null;
+    widget.controller._state = this;
+    setText(widget.controller.currentText);
+  }
+
+  @override
+  void dispose() {
+    if (widget.controller._state == this) widget.controller._state = null;
+    _editing.dispose();
+    _ownFocus?.dispose();
+    super.dispose();
+  }
+
+  @override
+  void setText(String text) {
+    _editing.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  @override
+  String getText() => _editing.text;
+
+  @override
   Widget build(BuildContext context) {
-    final topPadding = MediaQuery.of(context).padding.top;
+    final colors = context.colorScheme;
     return Container(
-      height: _kAppBarHeight + topPadding,
-      width: double.infinity,
-      padding: EdgeInsets.only(top: topPadding),
-      decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(
-            color: Theme.of(context).colorScheme.outlineVariant,
-          ),
-        ),
+      height: AppSearchBar.heightOf(context),
+      color: colors.surface,
+      padding: EdgeInsets.fromLTRB(
+        12,
+        MediaQuery.paddingOf(context).top + 4,
+        12,
+        4,
       ),
-      child: Row(
-        children: [
-          const SizedBox(width: 8),
-          const BackButton(),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: TextField(
-                controller: _editingController,
-                decoration: InputDecoration(
-                  hintText: "Search".tl,
-                  border: InputBorder.none,
-                ),
-                onSubmitted: (text) {
-                  _controller.onSearch?.call(text);
-                },
-              ),
-            ),
+      child: SearchBar(
+        controller: _editing,
+        focusNode: _focus,
+        hintText: 'Search'.tl,
+        textInputAction: TextInputAction.search,
+        onChanged: widget.onChanged,
+        onSubmitted: widget.controller.onSearch,
+        constraints: const BoxConstraints(minHeight: kMinInteractiveDimension),
+        elevation: const WidgetStatePropertyAll(0),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 4),
+        ),
+        backgroundColor: WidgetStatePropertyAll(colors.surfaceContainerHigh),
+        leading: const BackButton(),
+        trailing: [
+          ValueListenableBuilder(
+            valueListenable: _editing,
+            builder: (context, value, _) => value.text.isEmpty
+                ? const SizedBox.shrink()
+                : IconButton(
+                    tooltip: 'Clear'.tl,
+                    iconSize: 20,
+                    icon: const Icon(Icons.clear_rounded),
+                    onPressed: () {
+                      _editing.clear();
+                      widget.onChanged?.call('');
+                      _focus.requestFocus();
+                    },
+                  ),
           ),
-          ListenableBuilder(
-            listenable: _editingController,
-            builder: (context, child) {
-              return _editingController.text.isEmpty
-                  ? const SizedBox()
-                  : IconButton(
-                      iconSize: 20,
-                      icon: const Icon(Icons.clear),
-                      onPressed: () {
-                        _editingController.clear();
-                      },
-                    );
-            },
-          ),
-          if (widget.action != null) widget.action!,
-          const SizedBox(width: 8),
+          ?widget.action,
         ],
       ),
     );
@@ -935,27 +807,23 @@ class TabActionButton extends StatelessWidget {
 
   final void Function() onPressed;
 
-  static const _kTabHeight = 46.0;
-
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onPressed,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        height: _kTabHeight,
+    final colors = context.colorScheme;
+    return FilledButton.tonalIcon(
+      style: FilledButton.styleFrom(
+        animationDuration: _choiceDuration(context),
+        backgroundColor: colors.surfaceContainerHigh,
+        foregroundColor: colors.primary,
+        tapTargetSize: MaterialTapTargetSize.padded,
+        visualDensity: VisualDensity.standard,
         padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: IconTheme(
-          data: IconThemeData(size: 20, color: context.colorScheme.primary),
-          child: Row(
-            children: [
-              icon,
-              const SizedBox(width: 8),
-              Text(text, style: ts.withColor(context.colorScheme.primary)),
-            ],
-          ),
-        ),
+        minimumSize: const Size(48, 36),
+        iconSize: 20,
       ),
+      onPressed: onPressed,
+      icon: icon,
+      label: Text(text),
     );
   }
 }

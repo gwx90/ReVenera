@@ -4,14 +4,16 @@ ImageProvider? _findImageProvider(Comic comic) {
   ImageProvider image;
   if (comic is LocalComic) {
     image = LocalComicImageProvider(comic);
-  } else if (comic is History) {
-    image = HistoryImageProvider(comic);
   } else if (comic.sourceKey == 'local') {
     var localComic = LocalManager().find(comic.id, ComicType.local);
     if (localComic == null) {
       return null;
     }
     image = FileImage(localComic.coverFile);
+  } else if (comic is History) {
+    image = HistoryImageProvider(comic);
+  } else if (comic.cover.trim().isEmpty && comic is! FavoriteItem) {
+    return null;
   } else {
     image = CachedImageProvider(
       comic.cover,
@@ -132,265 +134,251 @@ class ComicTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    var type = appdata.settings['comicDisplayMode'];
-
-    Widget child = type == 'detailed'
-        ? _buildDetailedMode(context)
-        : _buildBriefMode(context);
-
-    var isFavorite = appdata.settings['showFavoriteStatusOnTile']
-        ? LocalFavoritesManager()
-            .isExist(comic.id, ComicType(comic.sourceKey.hashCode))
-        : false;
-    var history = appdata.settings['showHistoryStatusOnTile']
-        ? HistoryManager().find(comic.id, ComicType(comic.sourceKey.hashCode))
+    final detailed = appdata.settings['comicDisplayMode'] == 'detailed';
+    final type = ComicType.fromKey(comic.sourceKey);
+    final favorite =
+        appdata.settings['showFavoriteStatusOnTile'] &&
+        LocalFavoritesManager().isExist(comic.id, type);
+    final history = appdata.settings['showHistoryStatusOnTile']
+        ? HistoryManager().find(comic.id, type)
         : null;
-    if (history?.page == 0) {
-      history!.page = 1;
-    }
+    final colors = context.colorScheme;
+    final title = comic.title.replaceAll('\n', '').trim();
+    final cover = _buildCover(context, detailed, favorite, history);
 
-    if (!isFavorite && history == null) {
-      return child;
-    }
-
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: child,
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: _onTap,
+      onLongPress: enableLongPressed ? () => _onLongPressed(context) : null,
+      onSecondaryTapDown: (detail) => onSecondaryTap(detail, context),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: detailed ? 8 : 4,
+          vertical: 4,
         ),
-        Positioned(
-          left: type == 'detailed' ? 16 : 6,
-          top: 8,
-          child: Container(
-            height: 24,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(4),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Row(
-              children: [
-                if (isFavorite)
-                  Container(
-                    height: 24,
-                    width: 24,
-                    color: Colors.green,
-                    child: const Icon(
-                      Icons.bookmark_rounded,
-                      size: 16,
-                      color: Colors.white,
-                    ),
-                  ),
-                if (history != null)
-                  Container(
-                    height: 24,
-                    color: Colors.blue.toOpacity(0.9),
-                    constraints: const BoxConstraints(minWidth: 24),
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: CustomPaint(
-                      painter:
-                          _ReadingHistoryPainter(history.page, history.maxPage),
-                    ),
-                  )
-              ],
-            ),
-          ),
-        )
-      ],
-    );
-  }
-
-  Widget buildImage(BuildContext context) {
-    var image = _findImageProvider(comic);
-    if (image == null) {
-      return const SizedBox();
-    }
-    return AnimatedImage(
-      image: image,
-      fit: BoxFit.cover,
-      width: double.infinity,
-      height: double.infinity,
-    );
-  }
-
-  Widget _buildDetailedMode(BuildContext context) {
-    return LayoutBuilder(builder: (context, constrains) {
-      final height = constrains.maxHeight - 16;
-
-      Widget image = Container(
-        width: height * 0.68,
-        height: double.infinity,
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.secondaryContainer,
-          borderRadius: BorderRadius.circular(8),
-          boxShadow: [
-            BoxShadow(
-              color: context.colorScheme.outlineVariant,
-              blurRadius: 1,
-              offset: const Offset(0, 1),
-            ),
-          ],
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: buildImage(context),
-      );
-
-      if (heroID != null) {
-        image = Hero(
-          tag: "cover$heroID",
-          child: image,
-        );
-      }
-
-      return InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: _onTap,
-        onLongPress: enableLongPressed ? () => _onLongPressed(context) : null,
-        onSecondaryTapDown: (detail) => onSecondaryTap(detail, context),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 24, 8),
-          child: Row(
-            children: [
-              image,
-              SizedBox.fromSize(
-                size: const Size(16, 5),
-              ),
-              Expanded(
-                child: _ComicDescription(
-                  title: comic.maxPage == null
-                      ? comic.title.replaceAll("\n", "")
-                      : "[${comic.maxPage}P]${comic.title.replaceAll("\n", "")}",
-                  subtitle: comic.subtitle ?? '',
-                  description: comic.description,
-                  badge: badge ?? comic.language,
-                  tags: comic.tags,
-                  maxLines: 2,
-                  enableTranslate:
-                      ComicSource.find(comic.sourceKey)?.enableTagsTranslate ??
-                          false,
-                  rating: comic.stars,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    });
-  }
-
-  Widget _buildBriefMode(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        Widget image = Container(
+        child: Ink(
           decoration: BoxDecoration(
-            color: context.colorScheme.secondaryContainer,
-            borderRadius: BorderRadius.circular(8),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.toOpacity(0.2),
-                blurRadius: 2,
-                offset: const Offset(0, 2),
-              ),
-            ],
+            color: detailed ? colors.surfaceContainerLow : Colors.transparent,
+            borderRadius: BorderRadius.circular(20),
           ),
-          clipBehavior: Clip.antiAlias,
-          child: buildImage(context),
-        );
-
-        if (heroID != null) {
-          image = Hero(
-            tag: "cover$heroID",
-            child: image,
-          );
-        }
-
-        return InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: _onTap,
-          onLongPress: enableLongPressed ? () => _onLongPressed(context) : null,
-          onSecondaryTapDown: (detail) => onSecondaryTap(detail, context),
-          child: Column(
-            children: [
-              Expanded(
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: image,
-                    ),
-                    Align(
-                      alignment: Alignment.bottomRight,
-                      child: (() {
-                        final subtitle =
-                            comic.subtitle?.replaceAll('\n', '').trim();
-                        final text = comic.description.isNotEmpty
-                            ? comic.description.split('|').join('\n')
-                            : (subtitle?.isNotEmpty == true ? subtitle : null);
-                        final fortSize = constraints.maxWidth < 80
-                            ? 8.0
-                            : constraints.maxWidth < 150
-                                ? 10.0
-                                : 12.0;
-
-                        if (text == null) {
-                          return const SizedBox();
-                        }
-
-                        var children = <Widget>[];
-                        var lines = text.split('\n');
-                        lines.removeWhere((e) => e.trim().isEmpty);
-                        if (lines.length > 3) {
-                          lines = lines.sublist(0, 3);
-                        }
-                        for (var line in lines) {
-                          children.add(Container(
-                            margin: const EdgeInsets.fromLTRB(2, 0, 2, 2),
-                            padding: constraints.maxWidth < 80
-                                ? const EdgeInsets.fromLTRB(3, 1, 3, 1)
-                                : constraints.maxWidth < 150
-                                    ? const EdgeInsets.fromLTRB(4, 2, 4, 2)
-                                    : const EdgeInsets.fromLTRB(5, 2, 5, 2),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(8),
-                              color: Colors.black.toOpacity(0.5),
+          child: detailed
+              ? Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(6, 6, 12, 6),
+                  child: LayoutBuilder(
+                    builder: (context, bounds) {
+                      final gap = math.min(12.0, bounds.maxWidth * .05);
+                      return Row(
+                        children: [
+                          SizedBox(
+                            width: math.min(
+                              bounds.maxHeight * .68,
+                              bounds.maxWidth * .4,
                             ),
-                            constraints: BoxConstraints(
-                              maxWidth: constraints.maxWidth,
+                            child: cover,
+                          ),
+                          SizedBox(width: gap),
+                          Expanded(
+                            child: _ComicDescription(
+                              title: comic.maxPage == null
+                                  ? title
+                                  : "[${comic.maxPage}P] $title",
+                              subtitle: comic.subtitle ?? '',
+                              description: comic.description,
+                              badge: badge ?? comic.language,
+                              tags: comic.tags,
+                              enableTranslate:
+                                  ComicSource.find(
+                                    comic.sourceKey,
+                                  )?.enableTagsTranslate ??
+                                  false,
+                              rating: comic.stars,
                             ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                )
+              : LayoutBuilder(
+                  builder: (context, bounds) {
+                    return Column(
+                      children: [
+                        Expanded(child: cover),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: bounds.maxHeight * .4,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(3, 5, 3, 1),
                             child: Text(
-                              line,
-                              style: TextStyle(
-                                fontWeight: FontWeight.w500,
-                                fontSize: fortSize,
-                                color: Colors.white,
-                              ),
-                              textAlign: TextAlign.right,
+                              title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleSmall
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: colors.onSurface,
+                                  ),
                             ),
-                          ));
-                        }
-                        return Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: children,
-                        );
-                      })(),
-                    ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCover(
+    BuildContext context,
+    bool detailed,
+    bool favorite,
+    History? history,
+  ) {
+    final colors = context.colorScheme;
+    final image = _comicThumbnail(context, comic, heroID, detailed ? 15 : 18);
+    final page = history == null ? null : math.max(1, history.page);
+    final total = history?.maxPage;
+    final subtitle = comic.subtitle?.replaceAll('\n', '').trim() ?? '';
+    final lines = detailed
+        ? const <String>[]
+        : (comic.description.trim().isEmpty
+                  ? subtitle
+                  : comic.description.replaceAll('|', '\n'))
+              .split('\n')
+              .map((line) => line.trim())
+              .where((line) => line.isNotEmpty)
+              .take(3)
+              .toList();
+    if (!favorite && page == null && lines.isEmpty) return image;
+
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final compact = bounds.maxWidth < 90;
+        final inset = compact ? 3.0 : 6.0;
+        final fontSize = compact ? 10.0 : 11.0;
+        final lineHeight =
+            MediaQuery.textScalerOf(context).scale(fontSize) * 1.25 + 6;
+        final stacked = favorite && page != null && bounds.maxWidth < 80;
+        final statusHeight = stacked
+            ? 47
+            : favorite || page != null
+            ? 22
+            : 0;
+        final available = bounds.maxHeight - inset * 2 - statusHeight;
+        final count = math.max(
+          0,
+          (math.min(available, bounds.maxHeight * .4) / lineHeight).floor(),
+        );
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            image,
+            if (favorite || page != null)
+              PositionedDirectional(
+                start: inset,
+                end: inset,
+                top: inset,
+                bottom: inset,
+                child: Align(
+                  alignment: AlignmentDirectional.topStart,
+                  child: Flex(
+                    direction: stacked ? Axis.vertical : Axis.horizontal,
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (favorite)
+                        Container(
+                          width: 22,
+                          height: 22,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: colors.tertiary,
+                          ),
+                          child: Icon(
+                            Icons.bookmark_rounded,
+                            size: 15,
+                            color: colors.onTertiary,
+                            semanticLabel: 'Favorites'.tl,
+                          ),
+                        ),
+                      if (favorite && page != null)
+                        const SizedBox(width: 3, height: 3),
+                      if (page != null)
+                        Flexible(
+                          child: Container(
+                            height: 22,
+                            padding: EdgeInsets.symmetric(
+                              horizontal: compact ? 4 : 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: colors.primary,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: page == total
+                                  ? Icon(
+                                      Icons.done_rounded,
+                                      size: 16,
+                                      color: colors.onPrimary,
+                                      semanticLabel: '$page/$total',
+                                    )
+                                  : Text(
+                                      total == null ? '$page' : '$page/$total',
+                                      textDirection: TextDirection.ltr,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelSmall
+                                          ?.copyWith(
+                                            color: colors.onPrimary,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            if (lines.isNotEmpty && count > 0)
+              PositionedDirectional(
+                start: inset,
+                end: inset,
+                bottom: inset,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    for (final line in lines.take(count))
+                      Container(
+                        margin: const EdgeInsets.only(top: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.inverseSurface.withValues(alpha: .94),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          line,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                fontSize: fontSize,
+                                height: 1.25,
+                                color: colors.onInverseSurface,
+                              ),
+                        ),
+                      ),
                   ],
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-                child: Text(
-                  comic.title.replaceAll('\n', ''),
-                  maxLines: 1,
-                  overflow: TextOverflow.clip,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-            ],
-          ).paddingHorizontal(6).paddingVertical(8),
+          ],
         );
       },
     );
@@ -510,6 +498,38 @@ class ComicTile extends StatelessWidget {
   }
 }
 
+Widget _comicThumbnail(
+  BuildContext context,
+  Comic comic,
+  int? heroID,
+  double radius,
+) {
+  final image = _findImageProvider(comic);
+  final thumbnail = Container(
+    width: double.infinity,
+    height: double.infinity,
+    decoration: BoxDecoration(
+      color: context.colorScheme.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(radius),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: image == null
+        ? Icon(
+            Icons.image_outlined,
+            color: context.colorScheme.onSurfaceVariant,
+          )
+        : AnimatedImage(
+            image: image,
+            fit: BoxFit.cover,
+            width: double.infinity,
+            height: double.infinity,
+          ),
+  );
+  return heroID == null
+      ? thumbnail
+      : Hero(tag: "cover$heroID", child: thumbnail);
+}
+
 class _ComicDescription extends StatelessWidget {
   const _ComicDescription({
     required this.title,
@@ -517,7 +537,6 @@ class _ComicDescription extends StatelessWidget {
     required this.description,
     required this.enableTranslate,
     this.badge,
-    this.maxLines = 2,
     this.tags,
     this.rating,
   });
@@ -527,208 +546,189 @@ class _ComicDescription extends StatelessWidget {
   final String description;
   final String? badge;
   final List<String>? tags;
-  final int maxLines;
   final bool enableTranslate;
   final double? rating;
 
   @override
   Widget build(BuildContext context) {
-    if (tags != null) {
-      tags!.removeWhere((element) => element.removeAllBlank == "");
-      for (var s in tags!) {
-        s = s.replaceAll("\n", " ");
-      }
-    }
-    var enableTranslate =
-        App.locale.languageCode == 'zh' && this.enableTranslate;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Text(
-          title.trim(),
-          style: const TextStyle(
-            fontWeight: FontWeight.w500,
-            fontSize: 14.0,
-          ),
-          maxLines: maxLines,
-          overflow: TextOverflow.ellipsis,
-          softWrap: true,
+    final colors = context.colorScheme;
+    final text = Theme.of(context).textTheme;
+    final labels =
+        tags
+            ?.where((tag) => tag.removeAllBlank.isNotEmpty)
+            .map((tag) => tag.replaceAll('\n', ' '))
+            .toList() ??
+        const <String>[];
+    final translate = App.locale.languageCode == 'zh' && enableTranslate;
+    final language = badge?.trim() ?? '';
+    final scaler = MediaQuery.textScalerOf(context);
+
+    Widget chip(String label, Color background, Color foreground) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: BorderRadius.circular(10),
         ),
-        if (subtitle != "")
-          Text(
-            subtitle,
-            style: TextStyle(
-                fontSize: 10.0,
-                color: context.colorScheme.onSurface.toOpacity(0.7)),
-            maxLines: 1,
-            softWrap: true,
-            overflow: TextOverflow.ellipsis,
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: text.labelSmall?.copyWith(
+            color: foreground,
+            fontSize: 11,
+            height: 1.25,
           ),
-        const SizedBox(height: 4),
-        if (tags != null && tags!.isNotEmpty)
-          Expanded(
-            child: LayoutBuilder(builder: (context, constraints) {
-              if (constraints.maxHeight < 22) {
-                return Container();
-              }
-              int cnt = (constraints.maxHeight - 22).toInt() ~/ 25;
-              return Container(
-                clipBehavior: Clip.antiAlias,
-                height: 21 + cnt * 24,
-                width: double.infinity,
-                decoration: const BoxDecoration(),
-                child: Wrap(
-                  runAlignment: WrapAlignment.start,
-                  clipBehavior: Clip.antiAlias,
-                  crossAxisAlignment: WrapCrossAlignment.end,
-                  spacing: 4,
-                  runSpacing: 3,
-                  children: [
-                    for (var s in tags!)
-                      Container(
-                        height: 21,
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        constraints: BoxConstraints(
-                          maxWidth: constraints.maxWidth * 0.45,
-                        ),
-                        decoration: BoxDecoration(
-                          color: s == "Unavailable"
-                              ? context.colorScheme.errorContainer
-                              : context.colorScheme.secondaryContainer,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Center(
-                          widthFactor: 1,
-                          child: Text(
-                            enableTranslate
-                                ? TagsTranslation.translateTag(s)
-                                : s.split(':').last,
-                            style: const TextStyle(fontSize: 12),
-                            softWrap: true,
-                            overflow: TextOverflow.ellipsis,
-                            maxLines: 1,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ).toAlign(Alignment.topCenter);
-            }),
-          )
-        else
-          const Spacer(),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (rating != null) StarRating(value: rating!, size: 18),
-                  Text(
-                    description,
-                    style: const TextStyle(
-                      fontSize: 12.0,
-                    ),
-                    maxLines: (tags == null || tags!.isEmpty) ? 3 : 2,
-                    overflow: TextOverflow.ellipsis,
+        ),
+      );
+    }
+
+    Widget buildTags(BuildContext context, BoxConstraints space) {
+      final rowHeight = (scaler.scale(11) * 1.25 + 6).ceilToDouble();
+      final rows = space.maxHeight ~/ (rowHeight + 4);
+      if (rows == 0 || labels.isEmpty) return const SizedBox.shrink();
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: SizedBox(
+          height: rows * (rowHeight + 4) - 4,
+          width: double.infinity,
+          child: Wrap(
+            clipBehavior: Clip.hardEdge,
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              for (final label in labels)
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: space.maxWidth < 140
+                        ? space.maxWidth
+                        : space.maxWidth * .6,
+                    minHeight: rowHeight,
+                    maxHeight: rowHeight,
                   ),
-                ],
+                  child: chip(
+                    translate
+                        ? TagsTranslation.translateTag(label)
+                        : label.split(':').last,
+                    label == 'Unavailable'
+                        ? colors.errorContainer
+                        : colors.secondaryContainer,
+                    label == 'Unavailable'
+                        ? colors.onErrorContainer
+                        : colors.onSecondaryContainer,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget buildFooter(BoxConstraints remaining, bool compact) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (rating != null && remaining.maxHeight >= 16)
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: StarRating(value: rating!, size: 16),
+                  ),
+                if (description.isNotEmpty)
+                  Flexible(
+                    child: Text(
+                      description,
+                      style: text.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                      maxLines:
+                          compact ||
+                              (rating != null && remaining.maxHeight < 50)
+                          ? 1
+                          : labels.isEmpty
+                          ? 3
+                          : 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (language.isNotEmpty)
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: remaining.maxWidth * .42),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(start: 4),
+                child: chip(
+                  "${language[0].toUpperCase()}${language.substring(1).toLowerCase()}",
+                  colors.tertiaryContainer,
+                  colors.onTertiaryContainer,
+                ),
               ),
             ),
-            if (badge != null)
-              Container(
-                padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.tertiaryContainer,
-                  borderRadius: const BorderRadius.all(Radius.circular(8)),
+        ],
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final compact = bounds.maxHeight < scaler.scale(15) * 7;
+        final showSubtitle =
+            subtitle.trim().isNotEmpty &&
+            bounds.maxHeight >= scaler.scale(15) * 5;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: bounds.maxHeight * .5),
+              child: Text(
+                title,
+                style: text.titleSmall?.copyWith(
+                  fontSize: compact ? 14 : 15,
+                  height: 1.25,
+                  fontWeight: FontWeight.w700,
+                  color: colors.onSurface,
                 ),
-                child: Center(
-                  child: Text(
-                    "${badge![0].toUpperCase()}${badge!.substring(1).toLowerCase()}",
-                    style: const TextStyle(fontSize: 12),
-                  ),
+                maxLines: compact ? 1 : 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (showSubtitle)
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: text.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                  fontSize: 12,
+                  height: 1.3,
                 ),
               ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, remaining) {
+                  return Column(
+                    children: [
+                      Expanded(child: LayoutBuilder(builder: buildTags)),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: remaining.maxHeight,
+                        ),
+                        child: buildFooter(remaining, compact),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
           ],
-        )
-      ],
+        );
+      },
     );
-  }
-}
-
-class _ReadingHistoryPainter extends CustomPainter {
-  final int page;
-  final int? maxPage;
-
-  const _ReadingHistoryPainter(this.page, this.maxPage);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (maxPage == null) {
-      // 在中央绘制page
-      final textPainter = TextPainter(
-        text: TextSpan(
-          text: "$page",
-          style: TextStyle(
-            fontSize: size.width * 0.8,
-            color: Colors.white,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      );
-      textPainter.layout();
-      textPainter.paint(
-          canvas,
-          Offset((size.width - textPainter.width) / 2,
-              (size.height - textPainter.height) / 2));
-    } else if (page == maxPage) {
-      // 在中央绘制勾
-      final paint = Paint()
-        ..color = Colors.white
-        ..strokeWidth = 2
-        ..style = PaintingStyle.stroke;
-      canvas.drawLine(Offset(size.width * 0.2, size.height * 0.5),
-          Offset(size.width * 0.45, size.height * 0.75), paint);
-      canvas.drawLine(Offset(size.width * 0.45, size.height * 0.75),
-          Offset(size.width * 0.85, size.height * 0.3), paint);
-    } else {
-      // 在左上角绘制page, 在右下角绘制maxPage
-      final textPainter = TextPainter(
-        text: TextSpan(
-          text: "$page",
-          style: TextStyle(
-            fontSize: size.width * 0.8,
-            color: Colors.white,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      );
-      textPainter.layout();
-      textPainter.paint(canvas, const Offset(0, 0));
-      final textPainter2 = TextPainter(
-        text: TextSpan(
-          text: "/$maxPage",
-          style: TextStyle(
-            fontSize: size.width * 0.5,
-            color: Colors.white,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      );
-      textPainter2.layout();
-      textPainter2.paint(
-          canvas,
-          Offset(size.width - textPainter2.width,
-              size.height - textPainter2.height));
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) {
-    return oldDelegate is! _ReadingHistoryPainter ||
-        oldDelegate.page != page ||
-        oldDelegate.maxPage != maxPage;
   }
 }
 
@@ -741,9 +741,13 @@ class SliverGridComics extends StatefulWidget {
       this.menuBuilder,
       this.onTap,
       this.onLongPressed,
+      this.removals,
+      this.onRemove,
       this.selections});
 
   final List<Comic> comics;
+  final RemovalController? removals;
+  final Future<void> Function(Comic)? onRemove;
 
   final Map<Comic, bool>? selections;
 
@@ -823,6 +827,8 @@ class _SliverGridComicsState extends State<SliverGridComics> {
       comics: comics,
       heroIDs: heroIDs,
       selection: widget.selections,
+      removals: widget.removals,
+      onRemove: widget.onRemove,
       onLastItemBuild: widget.onLastItemBuild,
       badgeBuilder: widget.badgeBuilder,
       menuBuilder: widget.menuBuilder,
@@ -841,10 +847,14 @@ class _SliverGridComics extends StatelessWidget {
     this.menuBuilder,
     this.onTap,
     this.onLongPressed,
+    this.removals,
+    this.onRemove,
     this.selection,
   });
 
   final List<Comic> comics;
+  final RemovalController? removals;
+  final Future<void> Function(Comic)? onRemove;
 
   final List<int> heroIDs;
 
@@ -862,46 +872,64 @@ class _SliverGridComics extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SliverGrid(
-      delegate: SliverChildBuilderDelegate((context, index) {
-        if (index == comics.length - 1) {
-          onLastItemBuild?.call();
-        }
-        var badge = badgeBuilder?.call(comics[index]);
-        var isSelected = selection == null
-            ? false
-            : selection![comics[index]] ?? false;
-        var comic = ComicTile(
-          comic: comics[index],
-          badge: badge,
-          menuOptions: menuBuilder?.call(comics[index]),
-          onTap: onTap != null
-              ? () => onTap!(comics[index], heroIDs[index])
-              : null,
-          onLongPressed: onLongPressed != null
-              ? () => onLongPressed!(comics[index], heroIDs[index])
-              : null,
-          heroID: heroIDs[index],
-        );
-        if (selection == null) {
-          return comic;
-        }
-        return AnimatedContainer(
-          key: ValueKey(comics[index].id),
+    final delegate = SliverGridDelegateWithComics();
+    if (removals == null) {
+      return SliverGrid(
+        delegate: SliverChildBuilderDelegate(_tile, childCount: comics.length),
+        gridDelegate: delegate,
+      );
+    }
+    return _ReflowGrid(
+      gridDelegate: delegate,
+      keys: [for (final item in comics) ValueKey((item.sourceKey, item.id))],
+      itemBuilder: _tile,
+    );
+  }
+
+  Widget _tile(BuildContext context, int index) {
+    if (index == comics.length - 1) {
+      onLastItemBuild?.call();
+    }
+    final item = comics[index];
+    final heroID = heroIDs[index];
+    final selected = selection?[item] ?? false;
+    Widget tile = ComicTile(
+      comic: item,
+      badge: badgeBuilder?.call(item),
+      menuOptions: menuBuilder?.call(item),
+      onTap: onTap != null ? () => onTap!(item, heroID) : null,
+      onLongPressed: onLongPressed != null
+          ? () => onLongPressed!(item, heroID)
+          : null,
+      heroID: heroID,
+    );
+    if (selection != null) {
+      final colors = context.colorScheme;
+      tile = Semantics(
+        key: ValueKey((item.sourceKey, item.id)),
+        selected: selected,
+        child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
+          curve: Curves.easeOutCubic,
           decoration: BoxDecoration(
-            color: isSelected
-                ? Theme.of(
-                    context,
-                  ).colorScheme.secondaryContainer.toOpacity(0.72)
-                : null,
-            borderRadius: BorderRadius.circular(12),
+            color: selected ? colors.primaryContainer : Colors.transparent,
+            border: Border.all(
+              color: selected ? colors.primary : Colors.transparent,
+              width: 2,
+            ),
+            borderRadius: BorderRadius.circular(24),
           ),
-          margin: const EdgeInsets.all(4),
-          child: comic,
-        );
-      }, childCount: comics.length),
-      gridDelegate: SliverGridDelegateWithComics(),
+          margin: const EdgeInsets.all(2),
+          child: tile,
+        ),
+      );
+    }
+    if (removals == null) return tile;
+    return RemovableItem(
+      controller: removals!,
+      item: item,
+      onRemove: onRemove == null ? null : () => onRemove!(item),
+      child: tile,
     );
   }
 }
@@ -978,7 +1006,10 @@ class ComicListState extends State<ComicList> {
 
   String? _error;
 
-  final Map<int, bool> _loading = {};
+  final _indicatorKey = GlobalKey<RefreshIndicatorState>();
+  Future<void>? _refreshing;
+  bool _loading = false;
+  int _generation = 0;
 
   String? _nextUrl;
 
@@ -989,7 +1020,6 @@ class ComicListState extends State<ComicList> {
         'data': _data,
         'page': _page,
         'error': _error,
-        'loading': _loading,
         'nextUrl': _nextUrl,
       };
 
@@ -1002,8 +1032,6 @@ class ComicListState extends State<ComicList> {
     _data.addAll(state['data']);
     _page = state['page'];
     _error = state['error'];
-    _loading.clear();
-    _loading.addAll(state['loading']);
     _nextUrl = state['nextUrl'];
   }
 
@@ -1014,20 +1042,28 @@ class ComicListState extends State<ComicList> {
   }
 
   void refresh() {
-    _data.clear();
-    _page = 1;
-    _maxPage = null;
-    _error = null;
-    _nextUrl = null;
-    _loading.clear();
-    storeState();
-    setState(() {});
+    final indicator = _indicatorKey.currentState;
+    if (indicator != null) {
+      indicator.show();
+    } else if (_error != null) {
+      setState(() => _error = null);
+    }
+  }
+
+  Future<void> _refresh() => _refreshing ??=
+      _loadPage(1, refresh: true).whenComplete(() => _refreshing = null);
+
+  @override
+  void initState() {
+    super.initState();
+    if (enablePageStorage) {
+      restoreState(PageStorage.of(context).readState(context));
+    }
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    restoreState(PageStorage.of(context).readState(context));
     widget.refreshHandlerCallback?.call(refresh);
   }
 
@@ -1042,18 +1078,19 @@ class ComicListState extends State<ComicList> {
     setState(() {});
   }
 
+  void _selectPage(int page) {
+    if (_refreshing != null) return;
+    setState(() {
+      _error = null;
+      _page = page;
+    });
+  }
+
   Widget _buildPageSelector() {
     return Row(
       children: [
         FilledButton(
-          onPressed: _page > 1
-              ? () {
-                  setState(() {
-                    _error = null;
-                    _page--;
-                  });
-                }
-              : null,
+          onPressed: _page > 1 ? () => _selectPage(_page - 1) : null,
           child: Text("Back".tl),
         ).fixWidth(84),
         Expanded(
@@ -1064,6 +1101,7 @@ class ComicListState extends State<ComicList> {
               child: InkWell(
                 borderRadius: BorderRadius.circular(8),
                 onTap: () {
+                  if (_refreshing != null) return;
                   String value = '';
                   showDialog(
                     context: App.rootContext,
@@ -1092,10 +1130,7 @@ class ComicListState extends State<ComicList> {
                               } else {
                                 if (page > 0 &&
                                     (_maxPage == null || page <= _maxPage!)) {
-                                  setState(() {
-                                    _error = null;
-                                    _page = page;
-                                  });
+                                  _selectPage(page);
                                 } else {
                                   context.showMessage(
                                       message: "Invalid page".tl);
@@ -1120,12 +1155,7 @@ class ComicListState extends State<ComicList> {
         ),
         FilledButton(
           onPressed: _page < (_maxPage ?? (_page + 1))
-              ? () {
-                  setState(() {
-                    _error = null;
-                    _page++;
-                  });
-                }
+              ? () => _selectPage(_page + 1)
               : null,
           child: Text("Next".tl),
         ).fixWidth(84),
@@ -1139,70 +1169,80 @@ class ComicListState extends State<ComicList> {
     );
   }
 
-  Future<void> _loadPage(int page) async {
-    if (widget.loadPage == null && widget.loadNext == null) {
-      _error = "loadPage and loadNext can't be null at the same time";
-      Future.microtask(() {
-        setState(() {});
-      });
+  Future<Res<List<Comic>>> _fetch(int page, String? cursor) async {
+    if (widget.loadPage != null) return widget.loadPage!(page);
+    if (widget.loadNext != null) return widget.loadNext!(cursor);
+    return const Res.error("loadPage and loadNext can't be null at the same time");
+  }
+
+  Future<void> _loadPage(int page, {bool refresh = false}) async {
+    if (!refresh) {
+      if (_loading || _refreshing != null || _data.containsKey(page)) return;
+      _loading = true;
     }
-    if (_data[page] != null || _loading[page] == true) {
-      return;
-    }
-    _loading[page] = true;
+    final generation = _generation;
+    final paged = widget.loadPage != null;
     try {
-      if (widget.loadPage != null) {
-        var res = await widget.loadPage!(page);
-        if (!mounted) return;
-        if (res.success) {
-          if (res.data.isEmpty) {
-            setState(() {
-              _data[page] = const [];
-              _maxPage ??= page;
-            });
-          } else {
-            setState(() {
-              _data[page] = res.data;
-              if (res.subData != null && res.subData is int) {
-                _maxPage = res.subData;
-              }
-            });
-          }
-        } else {
-          setState(() {
-            _error = res.errorMessage ?? "Unknown error".tl;
-          });
+      // Cursor sources may need several requests for a jump to a later page.
+      var index = paged ? page : (refresh ? 1 : _data.length + 1);
+      while (index <= page) {
+        final result = await _fetch(index, refresh ? null : _nextUrl);
+        if (!mounted || generation != _generation) return;
+        if (result.error) throw result.errorMessage!;
+        final comics = result.data;
+        final next = paged ? null : result.subData as String?;
+
+        if (refresh) {
+          // Only a successful refresh invalidates an in-flight next page.
+          _generation++;
+          _loading = false;
+          _data.clear();
+          _page = 1;
+          _maxPage = null;
+          _error = null;
         }
+        _data[index] = comics;
+        _nextUrl = next;
+        if (paged) {
+          if (comics.isEmpty) {
+            _maxPage ??= index;
+          } else if (result.subData is int) {
+            _maxPage = result.subData;
+          }
+        } else if (next == null) {
+          _maxPage = index;
+          if (_page > index) _page = index;
+          break;
+        }
+        index++;
+      }
+    } catch (e) {
+      if (!mounted || generation != _generation) return;
+      if (refresh) {
+        context.showMessage(message: e.toString());
       } else {
-        try {
-          while (_data[page] == null) {
-            await _fetchNext();
-          }
-          if (mounted) {
-            setState(() {});
-          }
-        } catch (e) {
-          if (mounted) {
-            setState(() {
-              _error = e.toString();
-            });
-          }
-        }
+        _error = e.toString();
       }
     } finally {
-      _loading[page] = false;
-      storeState();
+      if (mounted && (refresh || generation == _generation)) {
+        if (!refresh) _loading = false;
+        storeState();
+        setState(() {});
+      }
     }
   }
 
-  Future<void> _fetchNext() async {
-    var res = await widget.loadNext!(_nextUrl);
-    _data[_data.length + 1] = res.data;
-    if (res.subData == null) {
-      _maxPage = _data.length;
-    } else {
-      _nextUrl = res.subData;
-    }
+  Widget _buildContent({required List<Widget> slivers}) {
+    return ExpressiveRefreshIndicator(
+      indicatorKey: _indicatorKey,
+      onRefresh: _refresh,
+      child: SmoothCustomScrollView(
+        key: enablePageStorage ? PageStorageKey('scroll$_page') : null,
+        controller: widget.controller,
+        alwaysScrollable: true,
+        slivers: slivers,
+      ),
+    );
   }
 
   @override
@@ -1238,19 +1278,18 @@ class ComicListState extends State<ComicList> {
           if (widget.errorLeading != null) widget.errorLeading!,
           const Expanded(
             child: Center(
-              child: CircularProgressIndicator(),
+              child: ExpressiveLoadingIndicator(),
             ),
           ),
         ],
       );
     }
-    return SmoothCustomScrollView(
-      key: enablePageStorage ? PageStorageKey('scroll$_page') : null,
-      controller: widget.controller,
+    return _buildContent(
       slivers: [
         if (widget.leadingSliver != null) widget.leadingSliver!,
         if (_maxPage != 1) _buildSliverPageSelector(),
         SliverGridComics(
+          key: ObjectKey(_data[_page]),
           comics: _data[_page] ?? const [],
           menuBuilder: widget.menuBuilder,
         ),
@@ -1288,18 +1327,17 @@ class ComicListState extends State<ComicList> {
           if (widget.errorLeading != null) widget.errorLeading!,
           const Expanded(
             child: Center(
-              child: CircularProgressIndicator(),
+              child: ExpressiveLoadingIndicator(),
             ),
           ),
         ],
       );
     }
-    return SmoothCustomScrollView(
-      key: enablePageStorage ? PageStorageKey('scroll$_page') : null,
-      controller: widget.controller,
+    return _buildContent(
       slivers: [
         if (widget.leadingSliver != null) widget.leadingSliver!,
         SliverGridComics(
+          key: ObjectKey(_data[1]),
           comics: _data.values.expand((element) => element).toList(),
           menuBuilder: widget.menuBuilder,
           onLastItemBuild: () {
@@ -1378,7 +1416,7 @@ class StarRating extends StatelessWidget {
     return onTap == null
         ? child
         : GestureDetector(
-            onTap: onTap,
+            onTap: AppHaptics.withTap(onTap),
             child: child,
           );
   }
@@ -1433,200 +1471,292 @@ class _StarClipper extends CustomClipper<Rect> {
   }
 }
 
-class RatingWidget extends StatefulWidget {
-  /// star number
-  final int count;
+/// The source uses one point per half star. Zero means no selection yet.
+class RatingWidget extends StatelessWidget {
+  const RatingWidget({
+    super.key,
+    required this.value,
+    required this.onRatingUpdate,
+  });
 
-  /// Max score
-  final double maxRating;
-
-  /// Current score value
-  final double value;
-
-  /// Star size
-  final double size;
-
-  /// Space between the stars
-  final double padding;
-
-  /// Whether the score can be modified by sliding
-  final bool selectable;
-
-  /// Callbacks when ratings change
-  final ValueChanged<double> onRatingUpdate;
-
-  const RatingWidget(
-      {super.key,
-      this.maxRating = 10.0,
-      this.count = 5,
-      this.value = 10.0,
-      this.size = 20,
-      required this.padding,
-      this.selectable = false,
-      required this.onRatingUpdate});
-
-  @override
-  State<RatingWidget> createState() => _RatingWidgetState();
-}
-
-class _RatingWidgetState extends State<RatingWidget> {
-  double value = 10;
+  final int value;
+  final ValueChanged<int>? onRatingUpdate;
 
   @override
   Widget build(BuildContext context) {
-    return Listener(
-      onPointerDown: (PointerDownEvent event) {
-        double x = event.localPosition.dx;
-        if (x < 0) x = 0;
-        pointValue(x);
-      },
-      onPointerMove: (PointerMoveEvent event) {
-        double x = event.localPosition.dx;
-        if (x < 0) x = 0;
-        pointValue(x);
-      },
-      onPointerUp: (_) {},
-      behavior: HitTestBehavior.deferToChild,
-      child: buildRowRating(),
-    );
-  }
+    final colors = context.colorScheme;
+    final enabled = onRatingUpdate != null;
+    String describe(int points) =>
+        points == 0 ? 'Not rated'.tl : '${points / 2} / 5';
+    void select(Offset position, BuildContext target) {
+      final width = target.size!.width;
+      final x = Directionality.of(target) == TextDirection.rtl
+          ? width - position.dx
+          : position.dx;
+      final next = (x * 10 / width).ceil().clamp(1, 10);
+      if (next != value) onRatingUpdate?.call(next);
+    }
 
-  pointValue(double dx) {
-    if (!widget.selectable) {
-      return;
-    }
-    if (dx >=
-        widget.size * widget.count + widget.padding * (widget.count - 1)) {
-      value = widget.maxRating;
-    } else {
-      for (double i = 1; i < widget.count + 1; i++) {
-        if (dx > widget.size * i + widget.padding * (i - 1) &&
-            dx < widget.size * i + widget.padding * i) {
-          value = i * (widget.maxRating / widget.count);
-          break;
-        } else if (dx > widget.size * (i - 1) + widget.padding * (i - 1) &&
-            dx < widget.size * i + widget.padding * i) {
-          value = (dx - widget.padding * (i - 1)) /
-              (widget.size * widget.count) *
-              widget.maxRating;
-          break;
-        }
-      }
-    }
-    if (value % 1 >= 0.5) {
-      value = value ~/ 1 + 1;
-    } else {
-      value = (value ~/ 1).toDouble();
-    }
-    if (value < 0) {
-      value = 0;
-    } else if (value > 10) {
-      value = 10;
-    }
-    setState(() {
-      widget.onRatingUpdate(value);
-    });
-  }
-
-  int fullStars() {
-    return (value / (widget.maxRating / widget.count)).floor();
-  }
-
-  double star() {
-    if (widget.count / fullStars() == widget.maxRating / value) {
-      return 0;
-    }
-    return (value % (widget.maxRating / widget.count)) /
-        (widget.maxRating / widget.count);
-  }
-
-  List<Widget> buildRow() {
-    int full = fullStars();
-    List<Widget> children = [];
-    for (int i = 0; i < full; i++) {
-      children.add(Icon(
-        Icons.star,
-        size: widget.size,
-        color: context.colorScheme.secondary,
-      ));
-      if (i < widget.count - 1) {
-        children.add(
+    return Semantics(
+      label: 'Rating'.tl,
+      value: describe(value),
+      enabled: enabled,
+      increasedValue: enabled && value < 10 ? describe(value + 1) : null,
+      decreasedValue: enabled && value > 1 ? describe(value - 1) : null,
+      onIncrease: enabled && value < 10
+          ? () => onRatingUpdate!(value + 1)
+          : null,
+      onDecrease: enabled && value > 1
+          ? () => onRatingUpdate!(value - 1)
+          : null,
+      excludeSemantics: true,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
           SizedBox(
-            width: widget.padding,
+            width: 240,
+            height: 48,
+            child: Builder(
+              builder: (target) => GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: enabled
+                    ? (event) => select(event.localPosition, target)
+                    : null,
+                onHorizontalDragStart: enabled
+                    ? (event) => select(event.localPosition, target)
+                    : null,
+                onHorizontalDragUpdate: enabled
+                    ? (event) => select(event.localPosition, target)
+                    : null,
+                child: Row(
+                  children: List.generate(5, (index) {
+                    final fill = (value - 2 * index).clamp(0, 2);
+                    return Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: AnimatedSwitcher(
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 180),
+                          transitionBuilder: (child, animation) =>
+                              ScaleTransition(scale: animation, child: child),
+                          child: Icon(
+                            switch (fill) {
+                              0 => Icons.star_outline_rounded,
+                              1 => Icons.star_half_rounded,
+                              _ => Icons.star_rounded,
+                            },
+                            key: ValueKey(fill),
+                            size: 40,
+                            color: fill == 0 ? colors.outline : colors.primary,
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ),
+              ),
+            ),
           ),
-        );
-      }
-    }
-    if (full < widget.count) {
-      children.add(ClipRect(
-        clipper: _SMClipper(rating: star() * widget.size),
-        child: Icon(
-          Icons.star,
-          size: widget.size,
-          color: context.colorScheme.secondary,
-        ),
-      ));
-    }
-
-    return children;
-  }
-
-  List<Widget> buildNormalRow() {
-    List<Widget> children = [];
-    for (int i = 0; i < widget.count; i++) {
-      children.add(Icon(
-        Icons.star_border,
-        size: widget.size,
-        color: context.colorScheme.secondary,
-      ));
-      if (i < widget.count - 1) {
-        children.add(SizedBox(
-          width: widget.padding,
-        ));
-      }
-    }
-    return children;
-  }
-
-  Widget buildRowRating() {
-    return Stack(
-      children: <Widget>[
-        Row(
-          children: buildNormalRow(),
-        ),
-        Row(
-          children: buildRow(),
-        )
-      ],
+          const SizedBox(height: 8),
+          Text(describe(value), style: Theme.of(context).textTheme.titleMedium),
+        ],
+      ),
     );
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    value = widget.value;
   }
 }
 
-class _SMClipper extends CustomClipper<Rect> {
-  final double rating;
+class CommentActions extends StatefulWidget {
+  const CommentActions({
+    super.key,
+    required this.comment,
+    required this.source,
+    required this.comicId,
+    required this.subId,
+    required this.onReply,
+  });
 
-  _SMClipper({required this.rating});
+  final Comment comment;
+  final ComicSource source;
+  final String comicId;
+  final String? subId;
+  final VoidCallback onReply;
 
   @override
-  Rect getClip(Size size) {
-    return Rect.fromLTRB(0.0, 0.0, rating, size.height);
+  State<CommentActions> createState() => _CommentActionsState();
+}
+
+class _CommentActionsState extends State<CommentActions> {
+  late bool liked = widget.comment.isLiked ?? false;
+  late int likes = widget.comment.score ?? 0;
+  bool liking = false;
+  int voting = 0;
+
+  Future<void> like() async {
+    if (liking) return;
+    setState(() => liking = true);
+    final result = await widget.source.likeCommentFunc!(
+      widget.comicId,
+      widget.subId,
+      widget.comment.id!,
+      !liked,
+    );
+    if (!mounted) return;
+    if (result.success) {
+      liked = !liked;
+      likes += liked ? 1 : -1;
+    } else {
+      context.showMessage(message: result.errorMessage ?? 'Error'.tl);
+    }
+    setState(() => liking = false);
+  }
+
+  Future<void> vote(int direction) async {
+    if (voting != 0) return;
+    setState(() => voting = direction);
+    final comment = widget.comment;
+    final cancel = comment.voteStatus == direction;
+    final result = await widget.source.voteCommentFunc!(
+      widget.comicId,
+      widget.subId,
+      comment.id!,
+      direction == 1,
+      cancel,
+    );
+    if (!mounted) return;
+    if (result.success) {
+      comment.voteStatus = cancel ? 0 : direction;
+      comment.score = result.data ?? comment.score;
+    } else {
+      context.showMessage(message: result.errorMessage ?? 'Error'.tl);
+    }
+    setState(() => voting = 0);
   }
 
   @override
-  bool shouldReclip(_SMClipper oldClipper) {
-    return rating != oldClipper.rating;
+  Widget build(BuildContext context) {
+    final comment = widget.comment;
+    final colors = context.colorScheme;
+    final actions =
+        <
+          ({
+            String label,
+            IconData icon,
+            int? count,
+            bool? selected,
+            bool busy,
+            VoidCallback? tap,
+          })
+        >[
+          if (comment.score != null && widget.source.voteCommentFunc != null)
+            for (final direction in [1, -1])
+              (
+                label: direction == 1 ? 'Upvote'.tl : 'Downvote'.tl,
+                icon: direction == 1
+                    ? Icons.arrow_upward_rounded
+                    : Icons.arrow_downward_rounded,
+                count: direction == 1 ? comment.score : null,
+                selected: comment.voteStatus == direction,
+                busy: voting == direction,
+                tap: voting == 0 ? () => vote(direction) : null,
+              ),
+          if (comment.score != null && widget.source.likeCommentFunc != null)
+            (
+              label: 'Like'.tl,
+              icon: liked
+                  ? Icons.favorite_rounded
+                  : Icons.favorite_border_rounded,
+              count: likes,
+              selected: liked,
+              busy: liking,
+              tap: liking ? null : like,
+            ),
+          if (comment.replyCount != null)
+            (
+              label: 'Replies'.tl,
+              icon: Icons.reply_rounded,
+              count: comment.replyCount,
+              selected: null,
+              busy: false,
+              tap: widget.onReply,
+            ),
+        ];
+    if (actions.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Wrap(
+        spacing: 2,
+        runSpacing: 4,
+        children: [
+          for (final (index, action) in actions.indexed)
+            Semantics(
+              selected: action.selected,
+              child: Tooltip(
+                message: action.label,
+                child: FilledButton.tonal(
+                  onPressed: action.tap,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    visualDensity: VisualDensity.standard,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    backgroundColor: action.selected == true
+                        ? colors.primary
+                        : colors.surfaceContainerHigh,
+                    foregroundColor: action.selected == true
+                        ? colors.onPrimary
+                        : colors.onSurfaceVariant,
+                    animationDuration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 200),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadiusDirectional.horizontal(
+                        start: Radius.circular(
+                          index == 0 || action.selected == true ? 24 : 6,
+                        ),
+                        end: Radius.circular(
+                          index == actions.length - 1 || action.selected == true
+                              ? 24
+                              : 6,
+                        ),
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (action.busy)
+                        const ExpressiveLoadingIndicator(size: 20)
+                      else
+                        Icon(action.icon, size: 20),
+                      if (action.count != null) ...[
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            action.count.toString(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }
 
 class SimpleComicTile extends StatelessWidget {
-  const SimpleComicTile(
-      {super.key, required this.comic, this.onTap, this.withTitle = false, this.heroID});
+  const SimpleComicTile({
+    super.key,
+    required this.comic,
+    this.onTap,
+    this.withTitle = false,
+    this.heroID,
+  });
 
   final Comic comic;
 
@@ -1638,39 +1768,10 @@ class SimpleComicTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    var image = _findImageProvider(comic);
-
-    Widget child = image == null
-        ? const SizedBox()
-        : AnimatedImage(
-            image: image,
-            width: double.infinity,
-            height: double.infinity,
-            fit: BoxFit.cover,
-            filterQuality: FilterQuality.medium,
-          );
-
-    child = Container(
-      width: 98,
-      height: 136,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(8),
-        color: Theme.of(context).colorScheme.secondaryContainer,
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: child,
-    );
-
-    if (heroID != null) {
-      child = Hero(
-        tag: "cover$heroID",
-        child: child,
-      );
-    }
-
-    child = AnimatedTapRegion(
-      borderRadius: 8,
-      onTap: onTap ??
+    Widget child = AnimatedTapRegion(
+      borderRadius: 16,
+      onTap:
+          onTap ??
           () {
             context.to(
               () => ComicPage(
@@ -1682,7 +1783,11 @@ class SimpleComicTile extends StatelessWidget {
               ),
             );
           },
-      child: child,
+      child: SizedBox(
+        width: 98,
+        height: 136,
+        child: _comicThumbnail(context, comic, heroID, 16),
+      ),
     );
 
     if (withTitle) {
@@ -1696,6 +1801,10 @@ class SimpleComicTile extends StatelessWidget {
             child: Center(
               child: Text(
                 comic.title.replaceAll('\n', ''),
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: context.colorScheme.onSurface,
+                  fontWeight: FontWeight.w600,
+                ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),

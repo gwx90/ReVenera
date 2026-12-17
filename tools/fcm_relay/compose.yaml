@@ -1,0 +1,22 @@
+services:
+  follow:
+    build:
+      context: .
+      dockerfile: Dockerfile.poll
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    ports:
+      - "${FOLLOW_PORT:-8787}:8787/tcp"
+    volumes:
+      - follow-data:/data
+    healthcheck:
+      test: ["CMD", "python3", "-B", "docker_poll.py", "health"]
+      interval: 30s
+      start_interval: 1s
+      start_period: 15s
+      timeout: 4s
+volumes:
+  follow-data:

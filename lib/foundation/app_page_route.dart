@@ -1,7 +1,8 @@
 import 'dart:math';
 import 'dart:ui';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:venera/foundation/app.dart';
 
@@ -115,28 +116,69 @@ mixin _AppRouteTransitionMixin<T> on PageRoute<T> {
     return true;
   }
 
-  @override
-  Widget buildTransitions(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) {
-    PageTransitionsBuilder builder;
-    if (App.isAndroid) {
-      builder = PredictiveBackPageTransitionsBuilder();
-    } else {
-      builder = SlidePageTransitionBuilder();
+  // Flutter broadcasts back gestures to every observer. A nested route can
+  // still be current in its navigator while a root dialog covers the pane.
+  bool get _ancestorsAreCurrent {
+    var owner = navigator;
+    while (owner != null) {
+      final parent = ModalRoute.of(owner.context);
+      if (parent == null) break;
+      if (!parent.isCurrent) return false;
+      owner = parent.navigator;
+    }
+    return true;
   }
 
-  return builder.buildTransitions(
+  @override
+  bool get popGestureEnabled =>
+      super.popGestureEnabled &&
+      (defaultTargetPlatform != TargetPlatform.android ||
+          (!popGestureInProgress &&
+              secondaryAnimation!.isDismissed &&
+              _ancestorsAreCurrent));
+
+  @override
+  void handleCommitBackGesture() {
+    // A PopScope or a covering route may have changed during the drag.
+    if (popDisposition == RoutePopDisposition.doNotPop ||
+        !_ancestorsAreCurrent) {
+      handleCancelBackGesture();
+      return;
+    }
+    super.handleCommitBackGesture();
+  }
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return const PredictiveBackPageTransitionsBuilder().buildTransitions(
         this,
         context,
         animation,
         secondaryAnimation,
-    enableIOSGesture && App.isIOS
-      ? IOSBackGestureDetector(
-        gestureWidth: _kBackGestureWidth,
-        enabledCallback: () => _isPopGestureEnabled<T>(this),
-        onStartPopGesture: () => _startPopGesture(this),
-        child: child,
-        )
-      : child);
+        child,
+      );
+    }
+
+    return SlidePageTransitionBuilder().buildTransitions(
+      this,
+      context,
+      animation,
+      secondaryAnimation,
+      enableIOSGesture && App.isIOS
+          ? IOSBackGestureDetector(
+              gestureWidth: _kBackGestureWidth,
+              enabledCallback: () => _isPopGestureEnabled<T>(this),
+              onStartPopGesture: () => _startPopGesture(this),
+              child: child,
+            )
+          : child,
+    );
   }
 
   IOSBackGestureController _startPopGesture(PageRoute<T> route) {

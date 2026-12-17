@@ -87,7 +87,7 @@ class FlyoutState extends State<Flyout> {
       );
     }
     return GestureDetector(
-      onTap: widget.enableTap ? show : null,
+      onTap: widget.enableTap ? AppHaptics.withTap(show) : null,
       onDoubleTap: widget.enableDoubleTap ? show : null,
       onLongPress: widget.enableLongPress ? show : null,
       onSecondaryTap: widget.enableSecondaryTap ? show : null,
@@ -98,17 +98,18 @@ class FlyoutState extends State<Flyout> {
   void show() {
     var renderBox = context.findRenderObject() as RenderBox;
     var rect = renderBox.localToGlobal(Offset.zero) & renderBox.size;
-    var navigator = widget.navigator ??
-        Navigator.of(
-          context,
-          rootNavigator: true,
-        );
-    navigator.push(PageRouteBuilder(
+    var navigator =
+        widget.navigator ?? Navigator.of(context, rootNavigator: true);
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : _fastAnimationDuration;
+    navigator.push(
+      PageRouteBuilder(
         fullscreenDialog: true,
         barrierDismissible: true,
         opaque: false,
-        transitionDuration: _fastAnimationDuration,
-        reverseTransitionDuration: _fastAnimationDuration,
+        transitionDuration: duration,
+        reverseTransitionDuration: duration,
         pageBuilder: (context, animation, secondaryAnimation) {
           var left = rect.left;
           var top = rect.bottom;
@@ -120,8 +121,12 @@ class FlyoutState extends State<Flyout> {
             top = MediaQuery.of(context).size.height - minFlyoutHeight;
           }
 
-          Widget transition(BuildContext context, Animation<double> animation,
-              Animation<double> secondaryAnimation, Widget flyout) {
+          Widget transition(
+            BuildContext context,
+            Animation<double> animation,
+            Animation<double> secondaryAnimation,
+            Widget flyout,
+          ) {
             return SlideTransition(
               position: Tween<Offset>(
                 begin: const Offset(0, -0.05),
@@ -153,23 +158,30 @@ class FlyoutState extends State<Flyout> {
                 top: top,
                 bottom: 0,
                 child: transition(
-                    context,
-                    animation,
-                    secondaryAnimation,
-                    Align(
-                      alignment: Alignment.topLeft,
-                      child: widget.flyoutBuilder(context),
-                    )),
-              )
+                  context,
+                  animation,
+                  secondaryAnimation,
+                  Align(
+                    alignment: Alignment.topLeft,
+                    child: widget.flyoutBuilder(context),
+                  ),
+                ),
+              ),
             ],
           );
-        }));
+        },
+      ),
+    );
   }
 }
 
 class FlyoutContent extends StatelessWidget {
-  const FlyoutContent(
-      {super.key, required this.title, required this.actions, this.content});
+  const FlyoutContent({
+    super.key,
+    required this.title,
+    required this.actions,
+    this.content,
+  });
 
   final String title;
 
@@ -179,44 +191,45 @@ class FlyoutContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IntrinsicWidth(
-      child: BlurEffect(
-        borderRadius: BorderRadius.circular(8),
-        child: Material(
-          borderRadius: BorderRadius.circular(8),
-          type: MaterialType.card,
-          color: context.colorScheme.surface.toOpacity(0.82),
-          child: Container(
-            constraints: const BoxConstraints(
-              minWidth: minFlyoutWidth,
-            ),
-            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              border: context.brightness == ui.Brightness.dark
-                  ? Border.all(color: context.colorScheme.outlineVariant)
-                  : null,
-            ),
+    final colors = context.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.all(4),
+      child: Material(
+        elevation: 4,
+        shadowColor: colors.shadow.withValues(alpha: .25),
+        color: colors.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(26),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minWidth: minFlyoutWidth,
+            maxWidth: 344,
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(title,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.bold, fontSize: 16)),
-                if (content != null) content!,
-                const SizedBox(
-                  height: 12,
+                Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [const Spacer(), ...actions],
+                if (content != null) ...[const SizedBox(height: 8), content!],
+                const SizedBox(height: 14),
+                OverflowBar(
+                  alignment: MainAxisAlignment.end,
+                  overflowAlignment: OverflowBarAlignment.end,
+                  spacing: 6,
+                  overflowSpacing: 4,
+                  children: actions,
                 ),
               ],
             ),
           ),
-        ).paddingAll(4),
+        ),
       ),
     );
   }

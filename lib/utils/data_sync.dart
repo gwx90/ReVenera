@@ -17,6 +17,7 @@ import 'io.dart';
 
 class DataSync with ChangeNotifier {
   DataSync._() {
+    if (App.isFollowWorker) return;
     if (isEnabled) {
       downloadData();
     }
@@ -77,6 +78,7 @@ class DataSync with ChangeNotifier {
   String? get lastError => _lastError;
 
   bool get isEnabled {
+    if (App.isFollowWorker) return false;
     var config = appdata.settings['webdav'];
     var autoSync = appdata.implicitData['webdavAutoSync'] ?? false;
     return autoSync && config is List && config.isNotEmpty;
@@ -97,6 +99,7 @@ class DataSync with ChangeNotifier {
   }
 
   Future<Res<bool>> uploadData() async {
+    if (App.isFollowWorker) return const Res(true);
     if (isDownloading) return const Res(true);
     if (_haveWaitingTask) return const Res(true);
     while (isUploading) {
@@ -165,6 +168,7 @@ class DataSync with ChangeNotifier {
   }
 
   Future<Res<bool>> downloadData() async {
+    if (App.isFollowWorker) return const Res(true);
     if (_haveWaitingTask) return const Res(true);
     while (isDownloading || isUploading) {
       _haveWaitingTask = true;

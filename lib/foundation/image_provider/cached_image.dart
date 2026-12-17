@@ -1,6 +1,6 @@
 import 'dart:async' show Future;
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/local.dart';
 import 'package:venera/network/images.dart';
@@ -45,7 +45,7 @@ class CachedImageProvider
     try {
       if(url.startsWith("file://")) {
         var file = File(url.substring(7));
-        return file.readAsBytes();
+        return await file.readAsBytes();
       }
       await for (var progress in ImageDownloader.loadThumbnail(url, sourceKey, cid)) {
         checkStop();

@@ -7,8 +7,10 @@ import 'package:flutter_saf/flutter_saf.dart';
 import 'package:rhttp/rhttp.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/cache_manager.dart';
+import 'package:venera/foundation/comic_source/catalog.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/js_engine.dart';
+import 'package:venera/foundation/launcher_icons.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/network/cookie_jar.dart';
 import 'package:venera/pages/comic_source_page.dart';
@@ -41,6 +43,7 @@ Future<void> init() async {
     var futures = [
       Rhttp.init(),
       App.initComponents(),
+      if (App.isAndroid) launcherIcons.load().wait(),
       SAFTaskWorker().init().wait(),
       AppTranslation.init().wait(),
       TagsTranslation.readData().wait(),
@@ -96,14 +99,17 @@ void _checkOldConfigs() {
     appdata.writeImplicitData();
   }
 
-  if (appdata.settings['comicSourceListUrl'].toString().contains("git.nyne.dev")) {
-    // migrate to jsdelivr cdn
-    appdata.settings['comicSourceListUrl'] = "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/index.json";
+  if (appdata.settings['comicSourceListUrl'] ==
+      'https://git.nyne.dev/nyne/venera-configs/raw/branch/main/index.json') {
+    appdata.settings['comicSourceListUrl'] = officialCatalog;
     appdata.saveData();
   }
 }
 
 Future<void> _checkAppUpdates() async {
+  // Store builds leave app updates to the distributor. Comic source catalogs
+  // can still be refreshed manually, without a background check on startup.
+  if (App.androidEdition == 'foss') return;
   var lastCheck = appdata.implicitData['lastCheckUpdate'] ?? 0;
   var now = DateTime.now().millisecondsSinceEpoch;
   if (now - lastCheck < 24 * 60 * 60 * 1000) {

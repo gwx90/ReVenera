@@ -1,0 +1,13 @@
+services:
+  follow:
+    command: ["python3", "-B", "docker_poll.py", "serve-fcm"]
+    volumes:
+      - fcm-data:/data
+      - type: bind
+        source: /etc/revenera-follow-fcm
+        target: /run/follow-fcm
+        read_only: true
+        bind:
+          create_host_path: false
+volumes:
+  fcm-data:

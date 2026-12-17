@@ -23,7 +23,10 @@ class NetworkError extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     var cfe = CloudflareException.fromString(message);
-    Widget body = Center(
+    // A bottom search field and the IME can leave less than one error card
+    // of space. Keep every action reachable while editing a failed query.
+    final content = SingleChildScrollView(
+      primary: false,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -84,6 +87,7 @@ class NetworkError extends StatelessWidget {
         ],
       ),
     );
+    Widget body = Center(child: content);
     if (withAppbar) {
       body = Column(
         children: [
@@ -104,7 +108,7 @@ class ListLoadingIndicator extends StatelessWidget {
     return const SizedBox(
       width: double.infinity,
       height: 80,
-      child: Center(child: FiveDotLoadingAnimation()),
+      child: Center(child: ExpressiveLoadingIndicator()),
     );
   }
 }
@@ -156,11 +160,7 @@ abstract class LoadingState<T extends StatefulWidget, S extends Object>
   Widget? buildFrame(BuildContext context, Widget child) => null;
 
   Widget buildLoading() {
-    return Center(
-      child: const CircularProgressIndicator(
-        strokeWidth: 2,
-      ).fixWidth(32).fixHeight(32),
-    );
+    return const Center(child: ExpressiveLoadingIndicator(size: 32));
   }
 
   void retry() {
@@ -230,9 +230,11 @@ abstract class LoadingState<T extends StatefulWidget, S extends Object>
 
 abstract class MultiPageLoadingState<T extends StatefulWidget, S extends Object>
     extends State<T> {
-  bool _isFirstLoading = true;
+  int _generation = 0;
 
-  bool _isLoading = false;
+  Future<void>? _firstLoad;
+
+  bool _loadingNext = false;
 
   List<S>? data;
 
@@ -248,82 +250,70 @@ abstract class MultiPageLoadingState<T extends StatefulWidget, S extends Object>
 
   Widget buildContent(BuildContext context, List<S> data);
 
-  bool get isLoading => _isLoading || _isFirstLoading;
+  bool get isLoading => _firstLoad != null || _loadingNext;
 
-  bool get isFirstLoading => _isFirstLoading;
+  bool get isLoadingNext => _loadingNext;
+
+  bool get isFirstLoading => data == null && _error == null;
 
   bool get haveNextPage => _maxPage == null || _page <= _maxPage!;
 
   void nextPage() {
-    if (_maxPage != null && _page > _maxPage!) return;
-    if (_isLoading) return;
-    _isLoading = true;
-    loadData(_page).then((value) {
-      _isLoading = false;
-      if (mounted) {
-        if (value.success) {
-          _page++;
-          if (value.subData is int) {
-            _maxPage = value.subData as int;
-          }
-          setState(() {
-            data!.addAll(value.data);
-          });
+    if (!haveNextPage || isLoading) return;
+    setState(() => _loadingNext = true);
+    _load(_page);
+  }
+
+  Future<void> reset() {
+    if (_error != null) setState(() => _error = null);
+    return firstLoad();
+  }
+
+  Future<void> firstLoad() =>
+      _firstLoad ??= _load(1).whenComplete(() => _firstLoad = null);
+
+  Future<void> _load(int page) async {
+    final generation = _generation;
+    try {
+      final result = await Future.sync(() => loadData(page));
+      if (!mounted || generation != _generation) return;
+      if (result.error) throw result.errorMessage!;
+      final items = result.data;
+      setState(() {
+        _loadingNext = false;
+        if (page == 1) {
+          _generation++;
+          data = List.of(items);
+          _maxPage = null;
         } else {
-          var message = value.errorMessage ?? "Network Error";
-          if (message.length > 20) {
-            message = "${message.substring(0, 20)}...";
-          }
-          context.showMessage(message: message);
+          data!.addAll(items);
         }
-      }
-    });
-  }
-
-  void reset() {
-    setState(() {
-      _isFirstLoading = true;
-      _isLoading = false;
-      data = null;
-      _error = null;
-      _page = 1;
-    });
-    firstLoad();
-  }
-
-  void firstLoad() {
-    Future.microtask(() {
-      loadData(_page).then((value) {
-        if (!mounted) return;
-        if (value.success) {
-          _page++;
-          if (value.subData is int) {
-            _maxPage = value.subData as int;
-          }
-          setState(() {
-            _isFirstLoading = false;
-            data = value.data;
-          });
-        } else {
-          setState(() {
-            _isFirstLoading = false;
-            _error = value.errorMessage!;
-          });
+        _page = page + 1;
+        if (result.subData is int) {
+          _maxPage = result.subData;
+        } else if (items.isEmpty) {
+          _maxPage = page;
         }
       });
-    });
+    } catch (e) {
+      if (!mounted || generation != _generation) return;
+      if (data == null) {
+        setState(() => _error = e.toString());
+      } else {
+        if (page > 1) setState(() => _loadingNext = false);
+        context.showMessage(message: e.toString());
+      }
+    }
   }
 
   @override
   void initState() {
-    firstLoad();
     super.initState();
+    firstLoad();
   }
 
   Widget buildLoading(BuildContext context) {
-    return Center(
-      child: const CircularProgressIndicator().fixWidth(32).fixHeight(32),
-    );
+    return const Center(child: ExpressiveLoadingIndicator(size: 32));
   }
 
   Widget buildError(BuildContext context, String error) {
@@ -334,15 +324,21 @@ abstract class MultiPageLoadingState<T extends StatefulWidget, S extends Object>
   Widget build(BuildContext context) {
     Widget child;
 
-    if (_isFirstLoading) {
+    if (isFirstLoading) {
       child = buildLoading(context);
     } else if (_error != null) {
       child = buildError(context, _error!);
     } else {
       child = NotificationListener<ScrollNotification>(
         onNotification: (notification) {
-          if (notification.metrics.pixels ==
-              notification.metrics.maxScrollExtent) {
+          final metrics = notification.metrics;
+          // A short list is also at its end when a pull starts or bounces back.
+          if (notification is ScrollUpdateNotification &&
+              notification.depth == 0 &&
+              metrics.axis == Axis.vertical &&
+              (notification.scrollDelta ?? 0) > 0 &&
+              metrics.extentAfter == 0 &&
+              (metrics.maxScrollExtent > 0 || notification.dragDetails != null)) {
             nextPage();
           }
           return false;
@@ -352,81 +348,5 @@ abstract class MultiPageLoadingState<T extends StatefulWidget, S extends Object>
     }
 
     return buildFrame(context, child) ?? child;
-  }
-}
-
-class FiveDotLoadingAnimation extends StatefulWidget {
-  const FiveDotLoadingAnimation({super.key});
-
-  @override
-  State<FiveDotLoadingAnimation> createState() =>
-      _FiveDotLoadingAnimationState();
-}
-
-class _FiveDotLoadingAnimationState extends State<FiveDotLoadingAnimation>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-      upperBound: 6,
-    )..repeat(min: 0, max: 5.2, period: const Duration(milliseconds: 1200));
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  static const _colors = [
-    Colors.red,
-    Colors.green,
-    Colors.blue,
-    Colors.yellow,
-    Colors.purple,
-  ];
-
-  static const _padding = 12.0;
-
-  static const _dotSize = 12.0;
-
-  static const _height = 24.0;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, child) {
-        return SizedBox(
-          width: _dotSize * 5 + _padding * 6,
-          height: _height,
-          child: Stack(children: List.generate(5, (index) => buildDot(index))),
-        );
-      },
-    );
-  }
-
-  Widget buildDot(int index) {
-    var value = _controller.value;
-    var startValue = index * 0.8;
-    return Positioned(
-      left: index * _dotSize + (index + 1) * _padding,
-      bottom:
-          (math.sin(math.pi / 2 * (value - startValue).clamp(0, 2))) *
-          (_height - _dotSize),
-      child: Container(
-        width: _dotSize,
-        height: _dotSize,
-        decoration: BoxDecoration(
-          color: _colors[index],
-          shape: BoxShape.circle,
-        ),
-      ),
-    );
   }
 }

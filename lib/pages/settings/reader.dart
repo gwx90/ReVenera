@@ -95,6 +95,12 @@ class _ReaderSettingsState extends State<ReaderSettings> {
     bool useDeviceSpecificSettings =
         !isEnabledSpecificSettings &&
         appdata.settings.isDeviceSpecificSettingsEnabled();
+    dynamic readerSetting(String name) => isEnabledSpecificSettings
+        ? appdata.settings.getReaderSetting(comicId, sourceKey!, name)
+        : appdata.settings.getDeviceReaderSetting(name);
+    final mode = readerSetting('readerMode') as String;
+    final gallery = mode.startsWith('gallery');
+    final continuous = mode.startsWith('continuous');
 
     return SmoothCustomScrollView(
       slivers: [
@@ -106,6 +112,7 @@ class _ReaderSettingsState extends State<ReaderSettings> {
                 title: Text("Enable comic specific settings".tl),
                 value: isEnabledSpecificSettings,
                 onChanged: (b) {
+                  AppHaptics.select();
                   setState(() {
                     appdata.settings.setEnabledComicSpecificSettings(
                       comicId,
@@ -138,6 +145,7 @@ class _ReaderSettingsState extends State<ReaderSettings> {
                 title: Text("Enable device specific settings".tl),
                 value: useDeviceSpecificSettings,
                 onChanged: (b) {
+                  AppHaptics.select();
                   setState(() {
                     appdata.settings.setEnabledDeviceSpecificSettings(b);
                   });
@@ -218,8 +226,11 @@ class _ReaderSettingsState extends State<ReaderSettings> {
           useDeviceSettings: useDeviceSpecificSettings,
         ).toSliver(),
         _SliderSetting(
+          icon: Icons.timer_rounded,
+          joinBelow: gallery || continuous,
           title: "Auto page turning interval".tl,
           settingsIndex: "autoPageTurningInterval",
+          formatValue: (value) => '@a s'.tlParams({'a': value}),
           interval: 1,
           min: 1,
           max: 20,
@@ -232,11 +243,12 @@ class _ReaderSettingsState extends State<ReaderSettings> {
           useDeviceSettings: useDeviceSpecificSettings,
         ).toSliver(),
         SliverAnimatedVisibility(
-          visible: appdata.settings['readerMode']!.startsWith('gallery'),
+          visible: gallery,
           child: _SliderSetting(
-            title:
-                "The number of pic in screen for landscape (Only Gallery Mode)"
-                    .tl,
+            icon: Icons.stay_current_landscape_rounded,
+            joinAbove: true,
+            joinBelow: true,
+            title: "Images per screen (landscape)".tl,
             settingsIndex: "readerScreenPicNumberForLandscape",
             interval: 1,
             min: 1,
@@ -251,11 +263,11 @@ class _ReaderSettingsState extends State<ReaderSettings> {
           ),
         ),
         SliverAnimatedVisibility(
-          visible: appdata.settings['readerMode']!.startsWith('gallery'),
+          visible: gallery,
           child: _SliderSetting(
-            title:
-                "The number of pic in screen for portrait (Only Gallery Mode)"
-                    .tl,
+            icon: Icons.stay_current_portrait_rounded,
+            joinAbove: true,
+            title: "Images per screen (portrait)".tl,
             settingsIndex: "readerScreenPicNumberForPortrait",
             interval: 1,
             min: 1,
@@ -270,9 +282,9 @@ class _ReaderSettingsState extends State<ReaderSettings> {
         ),
         SliverAnimatedVisibility(
           visible:
-              appdata.settings['readerMode']!.startsWith('gallery') &&
-              (appdata.settings['readerScreenPicNumberForLandscape'] > 1 ||
-                  appdata.settings['readerScreenPicNumberForPortrait'] > 1),
+              gallery &&
+              (readerSetting('readerScreenPicNumberForLandscape') > 1 ||
+                  readerSetting('readerScreenPicNumberForPortrait') > 1),
           child: _SwitchSetting(
             title: "Show single image on first page".tl,
             settingKey: "showSingleImageOnFirstPage",
@@ -285,10 +297,13 @@ class _ReaderSettingsState extends State<ReaderSettings> {
           ),
         ),
         SliverAnimatedVisibility(
-          visible: appdata.settings['readerMode']!.startsWith('continuous'),
+          visible: continuous,
           child: _SliderSetting(
+            icon: Icons.mouse_rounded,
+            joinAbove: true,
             title: "Mouse scroll speed".tl,
             settingsIndex: "readerScrollSpeed",
+            formatValue: (value) => '$value×',
             interval: 0.1,
             min: 0.5,
             max: 3,
@@ -402,6 +417,7 @@ class _ReaderSettingsState extends State<ReaderSettings> {
           actionTitle: "Edit".tl,
         ).toSliver(),
         _SliderSetting(
+          icon: Icons.collections_rounded,
           title: "Number of images preloaded".tl,
           settingsIndex: "preloadImageCount",
           interval: 1,

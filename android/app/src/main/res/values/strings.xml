@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="share_text">Search</string>
+    <string name="follow_updates_channel">Follow updates</string>
+    <string name="follow_preview_device">Test received via device notifications</string>
+    <string name="follow_preview_fcm">Test received via FCM</string>
+    <string name="follow_session_expired">A comic source session expired. Open ReVenera to reconnect.</string>
+    <plurals name="follow_updates_count">
+        <item quantity="one">%1$d comic you follow has been updated</item>
+        <item quantity="other">%1$d comics you follow have been updated</item>
+    </plurals>
 </resources>

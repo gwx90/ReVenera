@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/pages/categories_page.dart';
 import 'package:venera/pages/search_page.dart';
@@ -7,6 +7,8 @@ import 'package:venera/utils/translations.dart';
 
 import '../components/components.dart';
 import '../foundation/app.dart';
+import '../foundation/follow_notifications.dart';
+import 'follow_updates_page.dart';
 import 'explore_page.dart';
 import 'favorites/favorites_page.dart';
 import 'home_page.dart';
@@ -19,99 +21,101 @@ class MainPage extends StatefulWidget {
 }
 
 class _MainPageState extends State<MainPage> {
-  late final NaviObserver _observer;
+  final _observer = NaviObserver();
+  final _navigatorKey = GlobalKey<NavigatorState>();
 
-  GlobalKey<NavigatorState>? _navigatorKey;
-
-  void to(Widget Function() widget, {bool preventDuplicate = false}) async {
-    if (preventDuplicate) {
-      var page = widget();
-      if ("/${page.runtimeType}" == _observer.routes.last.toString()) return;
+  void _open(Widget page) {
+    final navigator = _navigatorKey.currentState!;
+    final top = _observer.routes.lastOrNull;
+    if ((top is PageRoute &&
+            top.animation?.status == AnimationStatus.forward) ||
+        top?.toString() == '/${page.runtimeType}') {
+      return;
     }
-    _navigatorKey!.currentContext!.to(widget);
-  }
-
-  void back() {
-    _navigatorKey!.currentContext!.pop();
+    navigator.context.to(() => page);
   }
 
   @override
   void initState() {
-    _observer = NaviObserver();
-    _navigatorKey = GlobalKey();
     App.mainNavigatorKey = _navigatorKey;
-    index = int.tryParse(appdata.settings['initialPage'].toString()) ?? 0;
     super.initState();
+    if (App.isAndroid) {
+      FollowNotifications.instance.listenForOpens(_openUpdates);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openUpdates());
+    }
+  }
+
+  Future<void> _openUpdates() async {
+    if (!mounted) return;
+    final pending = await FollowNotifications.instance.takeOpen();
+    if (!mounted || !pending) return;
+    FollowUpdatesService.resume();
+    _open(const FollowUpdatesPage());
+  }
+
+  @override
+  void dispose() {
+    if (App.isAndroid) FollowNotifications.instance.listenForOpens(null);
+    super.dispose();
   }
 
   final _pages = [
     const HomePage(),
-    const FavoritesPage(
-      key: PageStorageKey('favorites'),
-    ),
-    const ExplorePage(
-      key: PageStorageKey('explore'),
-    ),
-    const CategoriesPage(
-      key: PageStorageKey('categories'),
-    ),
+    const FavoritesPage(key: PageStorageKey('favorites')),
+    const ExplorePage(key: PageStorageKey('explore')),
+    const CategoriesPage(key: PageStorageKey('categories')),
   ];
-
-  var index = 0;
 
   @override
   Widget build(BuildContext context) {
     return NaviPane(
-      initialPage: index,
+      initialPage:
+          int.tryParse(appdata.settings['initialPage'].toString()) ?? 0,
       observer: _observer,
-      navigatorKey: _navigatorKey!,
+      navigatorKey: _navigatorKey,
       paneItems: [
         PaneItemEntry(
           label: 'Home'.tl,
           icon: Icons.home_outlined,
-          activeIcon: Icons.home,
+          activeIcon: Icons.home_rounded,
         ),
         PaneItemEntry(
           label: 'Favorites'.tl,
-          icon: Icons.local_activity_outlined,
-          activeIcon: Icons.local_activity,
+          icon: Icons.bookmarks_outlined,
+          activeIcon: Icons.bookmarks_rounded,
         ),
         PaneItemEntry(
           label: 'Explore'.tl,
           icon: Icons.explore_outlined,
-          activeIcon: Icons.explore,
+          activeIcon: Icons.explore_rounded,
         ),
         PaneItemEntry(
           label: 'Categories'.tl,
           icon: Icons.category_outlined,
-          activeIcon: Icons.category,
+          activeIcon: Icons.category_rounded,
         ),
       ],
-      onPageChanged: (i) {
-        setState(() {
-          index = i;
-        });
-      },
+      searchAction: PaneActionEntry(
+        icon: Icons.search_rounded,
+        label: 'Search'.tl,
+        onTap: () {
+          if (FloatingNavigation.searchEnabled(context)) {
+            NaviPane.of(
+              _navigatorKey.currentContext!,
+            ).openFloatingSearch(const SearchPage(floating: true));
+          } else {
+            _open(const SearchPage());
+          }
+        },
+      ),
       paneActions: [
-        if(index != 0)
-          PaneActionEntry(
-            icon: Icons.search,
-            label: "Search".tl,
-            onTap: () {
-              to(() => const SearchPage(), preventDuplicate: true);
-            },
-          ),
         PaneActionEntry(
-          icon: Icons.settings,
-          label: "Settings".tl,
-          onTap: () {
-            to(() => const SettingsPage(), preventDuplicate: true);
-          },
-        )
+          icon: Icons.settings_outlined,
+          label: 'Settings'.tl,
+          onTap: () => _open(const SettingsPage()),
+        ),
       ],
-      pageBuilder: (index) {
-        return _pages[index];
-      },
+      pageBuilder: (index) => _pages[index],
     );
   }
 }

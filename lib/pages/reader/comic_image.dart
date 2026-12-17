@@ -113,7 +113,7 @@ class _ComicImageState extends State<ComicImage> with WidgetsBindingObserver {
     _updateInvertColors();
     _resolveImage();
 
-    if (TickerMode.of(context)) {
+    if (TickerMode.valuesOf(context).enabled) {
       _listenToStream();
     } else {
       _stopListeningToStream(keepStreamAlive: true);
@@ -302,27 +302,22 @@ class _ComicImageState extends State<ComicImage> with WidgetsBindingObserver {
                 const SizedBox(
                   height: 4,
                 ),
-                MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: Listener(
-                    onPointerDown: (details) {
-                      GlobalState.find<_ReaderGestureDetectorState>().ignoreNextTap();
+                Listener(
+                  // Keep the reader's raw long-press and swipe tracking out of
+                  // the button gesture. Only a completed activation retries.
+                  onPointerDown: (_) => context
+                      .findAncestorStateOfType<_ReaderGestureDetectorState>()
+                      ?.ignoreNextTap(),
+                  child: FilledButton.tonalIcon(
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: Text("Retry".tl),
+                    onPressed: () {
                       setState(() {
                         _loadingProgress = null;
                         _lastException = null;
                       });
                       _resolveImage();
                     },
-                    child: SizedBox(
-                      width: 84,
-                      height: 36,
-                      child: Center(
-                        child: Text(
-                          "Retry".tl,
-                          style: TextStyle(color: Colors.blue),
-                        ),
-                      ),
-                    ),
                   ),
                 ),
                 const SizedBox(
@@ -411,20 +406,7 @@ class _ComicImageState extends State<ComicImage> with WidgetsBindingObserver {
           width: width,
           height: height,
           child: Center(
-            child: SizedBox(
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(
-                strokeWidth: 3,
-                backgroundColor: context.colorScheme.surfaceContainer,
-                value: (_loadingProgress != null &&
-                        _loadingProgress!.expectedTotalBytes != null &&
-                        _loadingProgress!.expectedTotalBytes! != 0)
-                    ? _loadingProgress!.cumulativeBytesLoaded /
-                        _loadingProgress!.expectedTotalBytes!
-                    : 0,
-              ),
-            ),
+            child: ImageLoadProgress(_loadingProgress),
           ),
         );
       }

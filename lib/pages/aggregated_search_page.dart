@@ -1,4 +1,4 @@
-import "package:flutter/material.dart";
+import "package:material_ui/material_ui.dart";
 import 'package:shimmer_animation/shimmer_animation.dart';
 import "package:venera/components/components.dart";
 import "package:venera/foundation/app.dart";
@@ -29,7 +29,7 @@ class _AggregatedSearchPageState extends State<AggregatedSearchPage> {
         .where((e) => e.searchPageData != null)
         .map((e) => e.key)
         .toList();
-    var settings = appdata.settings['searchSources'] as List;
+    final settings = appdata.settings['searchSources'] as List? ?? all;
     var sources = <String>[];
     for (var source in settings) {
       if (all.contains(source)) {
@@ -43,6 +43,7 @@ class _AggregatedSearchPageState extends State<AggregatedSearchPage> {
       onSearch: (text) {
         setState(() {
           _keyword = text;
+          controller.currentText = text;
         });
       },
     );
@@ -51,12 +52,15 @@ class _AggregatedSearchPageState extends State<AggregatedSearchPage> {
 
   @override
   Widget build(BuildContext context) {
-    return SmoothCustomScrollView(slivers: [
-      SliverSearchBar(controller: controller),
-      SliverList(
-        key: ValueKey(_keyword),
-        delegate: SliverChildBuilderDelegate(
-          (context, index) {
+    final floating = FloatingNavigation.searchEnabled(context);
+    final results = SmoothCustomScrollView(
+      key: floating ? ValueKey(_keyword) : null,
+      slivers: [
+        if (!floating) SliverSearchBar(controller: controller),
+        SliverList.builder(
+          key: ValueKey(_keyword),
+          itemCount: sources.length,
+          itemBuilder: (context, index) {
             final source = sources[index];
             return _SliverSearchResult(
               key: ValueKey(source.key),
@@ -64,10 +68,11 @@ class _AggregatedSearchPageState extends State<AggregatedSearchPage> {
               keyword: _keyword,
             );
           },
-          childCount: sources.length,
         ),
-      ),
-    ]);
+      ],
+    );
+    if (!floating) return results;
+    return FloatingSearchResults(controller: controller, child: results);
   }
 }
 
@@ -104,33 +109,18 @@ class _SliverSearchResultState extends State<_SliverSearchResult>
     final data = widget.source.searchPageData!;
     var options =
         (data.searchOptions ?? []).map((e) => e.defaultValue).toList();
-    if (data.loadPage != null) {
-      var res = await data.loadPage!(widget.keyword, 1, options);
-      if (!res.error) {
-        setState(() {
-          comics = res.data;
-          isLoading = false;
-        });
+    final res = data.loadPage != null
+        ? await data.loadPage!(widget.keyword, 1, options)
+        : await data.loadNext!(widget.keyword, null, options);
+    if (!mounted) return;
+    setState(() {
+      if (res.error) {
+        error = res.errorMessage ?? "Unknown error".tl;
       } else {
-        setState(() {
-          error = res.errorMessage ?? "Unknown error".tl;
-          isLoading = false;
-        });
+        comics = res.data;
       }
-    } else if (data.loadNext != null) {
-      var res = await data.loadNext!(widget.keyword, null, options);
-      if (!res.error) {
-        setState(() {
-          comics = res.data;
-          isLoading = false;
-        });
-      } else {
-        setState(() {
-          error = res.errorMessage ?? "Unknown error".tl;
-          isLoading = false;
-        });
-      }
-    }
+      isLoading = false;
+    });
   }
 
   @override
@@ -165,8 +155,9 @@ class _SliverSearchResultState extends State<_SliverSearchResult>
     super.build(context);
     return InkWell(
       onTap: () {
-        context.to(
-          () => SearchResultPage(
+        FloatingSearchResults.open(
+          context,
+          SearchResultPage(
             text: widget.keyword,
             sourceKey: widget.source.key,
           ),

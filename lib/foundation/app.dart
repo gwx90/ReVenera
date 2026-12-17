@@ -1,7 +1,8 @@
 import 'dart:io';
 import 'dart:ui';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:venera/foundation/history.dart';
 
@@ -13,7 +14,12 @@ export "widget_utils.dart";
 export "context.dart";
 
 class _App {
+  final name = 'ReVenera';
+  final repository = 'https://github.com/gwx90/ReVenera';
   final version = "1.6.3";
+
+  String? _androidEdition;
+  String? get androidEdition => _androidEdition;
 
   bool get isAndroid => Platform.isAndroid;
 
@@ -79,10 +85,17 @@ class _App {
     }
   }
 
-  Future<void> init() async {
+  // Each FlutterEngine has its own root isolate and App instance.
+  bool isFollowWorker = false;
+
+  Future<void> init({bool followWorker = false}) async {
+    isFollowWorker = followWorker;
     cachePath = (await getApplicationCacheDirectory()).path;
     dataPath = (await getApplicationSupportDirectory()).path;
-    if (isAndroid) {
+    if (isAndroid && !followWorker) {
+      _androidEdition = await const MethodChannel(
+        'venera/method_channel',
+      ).invokeMethod<String>('androidEdition');
       externalStoragePath = (await getExternalStorageDirectory())!.path;
     }
     isInitialized = true;

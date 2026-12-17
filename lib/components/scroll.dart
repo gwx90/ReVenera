@@ -1,12 +1,18 @@
 part of 'components.dart';
 
 class SmoothCustomScrollView extends StatelessWidget {
-  const SmoothCustomScrollView(
-      {super.key, required this.slivers, this.controller});
+  const SmoothCustomScrollView({
+    super.key,
+    required this.slivers,
+    this.controller,
+    this.alwaysScrollable = false,
+  });
 
   final ScrollController? controller;
 
   final List<Widget> slivers;
+
+  final bool alwaysScrollable;
 
   @override
   Widget build(BuildContext context) {
@@ -15,7 +21,9 @@ class SmoothCustomScrollView extends StatelessWidget {
       builder: (context, controller, physics) {
         return CustomScrollView(
           controller: controller,
-          physics: physics,
+          physics: alwaysScrollable
+              ? physics.applyTo(const AlwaysScrollableScrollPhysics())
+              : physics,
           slivers: [
             ...slivers,
             SliverPadding(

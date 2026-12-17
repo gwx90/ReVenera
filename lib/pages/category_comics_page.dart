@@ -1,4 +1,4 @@
-import "package:flutter/material.dart";
+import "package:material_ui/material_ui.dart";
 import "package:venera/components/components.dart";
 import "package:venera/foundation/app.dart";
 import "package:venera/foundation/comic_source/comic_source.dart";
@@ -112,7 +112,7 @@ class _CategoryComicsPageState extends State<CategoryComicsPage> {
     Widget body;
 
     if (options == null) {
-      body = Center(child: CircularProgressIndicator());
+      body = Center(child: ExpressiveLoadingIndicator());
     } else if (error != null) {
       body = NetworkError(
         message: error!,

@@ -1,0 +1,42 @@
+[Unit]
+Description=ReVenera private follow notifications
+After=network.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+DynamicUser=yes
+User=revenera-follow
+StateDirectory=revenera-follow
+StateDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/opt/revenera
+LoadCredential=server.json:/etc/revenera/server.json
+LoadCredential=https.crt:/etc/revenera/https.crt
+LoadCredential=https.pem:/etc/revenera/https.pem
+LoadCredential=sender.pem:/etc/revenera/sender.pem
+ExecStart=/usr/bin/python3 -EBs /opt/revenera/private_server.py
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+LockPersonality=yes
+LimitCORE=0
+TasksMax=20
+Nice=10
+CPUQuota=20%
+MemoryHigh=96M
+MemoryMax=144M
+
+[Install]
+WantedBy=multi-user.target

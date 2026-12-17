@@ -35,16 +35,7 @@ class _CoverViewerState extends State<_CoverViewer> {
                   color: context.colorScheme.surface,
                 ),
                 loadingBuilder: (context, event) => Center(
-                  child: SizedBox(
-                    width: 24.0,
-                    height: 24.0,
-                    child: CircularProgressIndicator(
-                      value: event == null || event.expectedTotalBytes == null
-                          ? null
-                          : event.cumulativeBytesLoaded /
-                                event.expectedTotalBytes!,
-                    ),
-                  ),
+                  child: ImageLoadProgress(event),
                 ),
                 onTapUp: (context, details, controllerValue) {
                   setState(() {

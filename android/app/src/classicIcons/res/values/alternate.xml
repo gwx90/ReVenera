@@ -1,0 +1,5 @@
+<resources>
+    <string name="alternate_icon_id" translatable="false">classic</string>
+    <item type="mipmap" name="ic_alternate">@mipmap/ic_launcher</item>
+    <item type="drawable" name="ic_alt_mark">@mipmap/ic_launcher_monochrome</item>
+</resources>

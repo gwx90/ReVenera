@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
@@ -38,10 +38,18 @@ class _CategoriesPageState extends State<CategoriesPage>
         .where((element) => allCategories.contains(element))
         .toList();
     if (!categories.isEqualTo(this.categories)) {
+      final selected = this.categories.elementAtOrNull(controller.index);
+      controller.dispose();
       setState(() {
         this.categories = categories;
+        controller = TabController(
+          length: categories.length,
+          initialIndex: selected != null && categories.contains(selected)
+              ? categories.indexOf(selected)
+              : 0,
+          vsync: this,
+        );
       });
-      controller = TabController(length: categories.length, vsync: this);
     }
   }
 
@@ -69,9 +77,9 @@ class _CategoriesPageState extends State<CategoriesPage>
 
   @override
   void dispose() {
-    super.dispose();
     controller.dispose();
     appdata.settings.removeListener(onSettingsChanged);
+    super.dispose();
   }
 
   Widget buildEmpty() {
@@ -187,7 +195,7 @@ class _CategoryPage extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  buildTitleWithRefresh(part.title, () => updater(() {})),
+                  buildTitle(part.title, onRefresh: () => updater(() {})),
                   buildTags(part.categories),
                 ],
               );
@@ -207,31 +215,20 @@ class _CategoryPage extends StatelessWidget {
     );
   }
 
-  Widget buildTitle(String title) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 5, 10),
-      child: Text(
-        title.tl,
-        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w500),
-      ),
-    );
-  }
-
-  Widget buildTitleWithRefresh(String title, void Function() onRefresh) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 5, 10),
-      child: Row(
-        children: [
-          Text(
+  Widget buildTitle(String title, {VoidCallback? onRefresh}) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 10, 12, 8),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
             title.tl,
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w500),
+            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
           ),
-          const Spacer(),
-          IconButton(onPressed: onRefresh, icon: const Icon(Icons.refresh)),
-        ],
-      ),
-    );
-  }
+        ),
+        if (onRefresh != null) ExpressiveRefreshButton(onPressed: onRefresh),
+      ],
+    ),
+  );
 
   Widget buildTags(List<CategoryItem> categories) {
     return Padding(
@@ -252,27 +249,17 @@ class _CategoryPage extends StatelessWidget {
     });
   }
 
-  Widget buildTag(String label, VoidCallback onClick) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-      child: Builder(
-        builder: (context) {
-          return Material(
-            borderRadius: const BorderRadius.all(Radius.circular(8)),
-            color: context.colorScheme.primaryContainer.toOpacity(0.72),
-            child: InkWell(
-              borderRadius: const BorderRadius.all(Radius.circular(8)),
-              onTap: onClick,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: Text(label),
-              ),
-            ),
-          );
-        },
+  Widget buildTag(String label, VoidCallback onClick) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 4),
+    child: FilledButton.tonal(
+      onPressed: onClick,
+      style: FilledButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        shape: const StadiumBorder(),
       ),
-    );
-  }
+      child: Text(label, textAlign: TextAlign.center),
+    ),
+  );
 
   bool get enableTranslation => App.locale.languageCode == 'zh';
 }

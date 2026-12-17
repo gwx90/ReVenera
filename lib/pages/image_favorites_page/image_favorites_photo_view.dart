@@ -5,10 +5,12 @@ class ImageFavoritesPhotoView extends StatefulWidget {
     super.key,
     required this.comic,
     required this.imageFavorite,
+    required this.onRemoveImages,
   });
 
   final ImageFavoritesComic comic;
   final ImageFavorite imageFavorite;
+  final void Function(Iterable<ImageFavorite>) onRemoveImages;
 
   @override
   State<ImageFavoritesPhotoView> createState() =>
@@ -47,7 +49,7 @@ class _ImageFavoritesPhotoViewState extends State<ImageFavoritesPhotoView> {
         .map((e) => e.key)
         .toList();
     if (tempList.isNotEmpty) {
-      ImageFavoriteManager().deleteImageFavorite(tempList);
+      widget.onRemoveImages(tempList);
       showToast(
           message: "Delete @a images".tlParams({'a': tempList.length}),
           context: context);
@@ -68,7 +70,7 @@ class _ImageFavoritesPhotoViewState extends State<ImageFavoritesPhotoView> {
         });
       },
       heroAttributes: PhotoViewHeroAttributes(
-        tag: "${image.sourceKey}${image.ep}${image.page}",
+        tag: image,
       ),
     );
   }
@@ -111,17 +113,7 @@ class _ImageFavoritesPhotoViewState extends State<ImageFavoritesPhotoView> {
               builder: _buildItem,
               itemCount: images.length,
               loadingBuilder: (context, event) => Center(
-                child: SizedBox(
-                  width: 20.0,
-                  height: 20.0,
-                  child: CircularProgressIndicator(
-                    backgroundColor: context.colorScheme.surfaceContainerHigh,
-                    value: event == null || event.expectedTotalBytes == null
-                        ? null
-                        : event.cumulativeBytesLoaded /
-                            event.expectedTotalBytes!,
-                  ),
-                ),
+                child: ImageLoadProgress(event),
               ),
               pageController: controller,
               onPageChanged: (index) {

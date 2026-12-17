@@ -158,8 +158,10 @@ abstract mixin class _ComicPageActions {
                 content: RadioGroup<int>(
                   groupValue: selected,
                   onChanged: (v) {
+                    if (v == null || v == selected) return;
+                    AppHaptics.select();
                     setState(() {
-                      selected = v ?? selected;
+                      selected = v;
                     });
                   },
                   child: Column(
@@ -360,61 +362,50 @@ abstract mixin class _ComicPageActions {
     if (!comicSource.isLogged) {
       return;
     }
-    var rating = 0.0;
+    var rating = 0;
     var isLoading = false;
     showDialog(
       context: App.rootContext,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setState) => SimpleDialog(
-          title: const Text("Rating"),
-          alignment: Alignment.center,
+          title: Text('Rating'.tl),
           children: [
-            SizedBox(
-              height: 100,
-              child: Center(
-                child: SizedBox(
-                  width: 210,
-                  child: Column(
-                    children: [
-                      const SizedBox(
-                        height: 10,
-                      ),
-                      RatingWidget(
-                        padding: 2,
-                        onRatingUpdate: (value) => rating = value,
-                        value: 1,
-                        selectable: true,
-                        size: 40,
-                      ),
-                      const Spacer(),
-                      Button.filled(
-                        isLoading: isLoading,
-                        onPressed: () {
-                          setState(() {
-                            isLoading = true;
-                          });
-                          comicSource.starRatingFunc!(comic.id, rating.round())
-                              .then((value) {
-                            if (value.success) {
-                              App.rootContext
-                                  .showMessage(message: "Success".tl);
-                              Navigator.of(dialogContext).pop();
-                            } else {
-                              App.rootContext
-                                  .showMessage(message: value.errorMessage!);
-                              setState(() {
-                                isLoading = false;
-                              });
-                            }
-                          });
-                        },
-                        child: Text("Submit".tl),
-                      )
-                    ],
-                  ),
-                ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: RatingWidget(
+                value: rating,
+                onRatingUpdate: isLoading
+                    ? null
+                    : (value) => setState(() => rating = value),
               ),
-            )
+            ),
+            const SizedBox(height: 16),
+            Center(
+              child: FilledButton(
+                onPressed: rating == 0 || isLoading
+                    ? null
+                    : () async {
+                        setState(() => isLoading = true);
+                        final result = await comicSource.starRatingFunc!(
+                          comic.id,
+                          rating,
+                        );
+                        if (!context.mounted) return;
+                        if (result.success) {
+                          Navigator.of(dialogContext).pop();
+                          App.rootContext.showMessage(message: 'Success'.tl);
+                        } else {
+                          setState(() => isLoading = false);
+                          context.showMessage(
+                            message: result.errorMessage ?? 'Error'.tl,
+                          );
+                        }
+                      },
+                child: isLoading
+                    ? const ExpressiveLoadingIndicator(size: 22)
+                    : Text('Submit'.tl),
+              ),
+            ),
           ],
         ),
       ),

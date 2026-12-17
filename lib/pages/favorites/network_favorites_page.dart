@@ -108,20 +108,15 @@ class _NormalFavoritePageState extends State<_NormalFavoritePage> {
               : null,
         ),
         title: GestureDetector(
-          onTap: context.width < _kTwoPanelChangeWidth ? showFolders : null,
+          onTap: context.width < _kTwoPanelChangeWidth ? AppHaptics.withTap(showFolders) : null,
           child: Text(widget.data.title),
         ),
         actions: [
-          Tooltip(
-            message: "Refresh".tl,
-            child: IconButton(
-              icon: const Icon(Icons.refresh),
-              onPressed: () {
-                // Force refresh bypassing cache
-                NetworkCacheManager().clear();
-                comicListKey.currentState!.refresh();
-              },
-            ),
+          ExpressiveRefreshButton(
+            onPressed: () {
+              NetworkCacheManager().clear();
+              comicListKey.currentState?.refresh();
+            },
           ),
           MenuButton(entries: [
             MenuEntry(
@@ -148,7 +143,7 @@ class _NormalFavoritePageState extends State<_NormalFavoritePage> {
               : null,
         ),
         title: GestureDetector(
-          onTap: context.width < _kTwoPanelChangeWidth ? showFolders : null,
+          onTap: context.width < _kTwoPanelChangeWidth ? AppHaptics.withTap(showFolders) : null,
           child: Text(widget.data.title),
         ),
       ),
@@ -239,7 +234,7 @@ class _MultiFolderFavoritesPageState extends State<_MultiFolderFavoritesPage> {
             : null,
       ),
       title: GestureDetector(
-        onTap: context.width < _kTwoPanelChangeWidth ? showFolders : null,
+        onTap: context.width < _kTwoPanelChangeWidth ? AppHaptics.withTap(showFolders) : null,
         child: Text(widget.data.title),
       ),
     );
@@ -256,7 +251,7 @@ class _MultiFolderFavoritesPageState extends State<_MultiFolderFavoritesPage> {
             : null,
       ),
       title: GestureDetector(
-        onTap: context.width < _kTwoPanelChangeWidth ? showFolders : null,
+        onTap: context.width < _kTwoPanelChangeWidth ? AppHaptics.withTap(showFolders) : null,
         child: Text(widget.data.title),
       ),
     );
@@ -268,7 +263,7 @@ class _MultiFolderFavoritesPageState extends State<_MultiFolderFavoritesPage> {
           appBar,
           const Expanded(
             child: Center(
-              child: CircularProgressIndicator(),
+              child: ExpressiveLoadingIndicator(),
             ),
           ),
         ],

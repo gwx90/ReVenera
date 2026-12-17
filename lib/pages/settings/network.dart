@@ -22,6 +22,7 @@ class _NetworkSettingsState extends State<NetworkSettings> {
           builder: () => const _DNSOverrides(),
         ).toSliver(),
         _SliderSetting(
+          icon: Icons.downloading_rounded,
           title: "Download Threads".tl,
           settingsIndex: 'downloadThreads',
           interval: 1,
@@ -114,8 +115,10 @@ class _ProxySettingViewState extends State<_ProxySettingView> {
         child: RadioGroup<String>(
           groupValue: type,
           onChanged: (v) {
+            if (v == null || v == type) return;
+            AppHaptics.select();
             setState(() {
-              type = v ?? type;
+              type = v;
             });
             if (type != 'manual') {
               appdata.settings['proxy'] = toProxyStr();

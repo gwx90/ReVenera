@@ -33,7 +33,11 @@ class _ToastOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Positioned(
-      bottom: 24 + MediaQuery.of(context).viewInsets.bottom,
+      bottom: 24 +
+          math.max(
+            MediaQuery.viewPaddingOf(context).bottom,
+            MediaQuery.viewInsetsOf(context).bottom,
+          ),
       left: 0,
       right: 0,
       child: Align(
@@ -239,11 +243,13 @@ LoadingDialogController showLoadingDialog(
           });
         };
         return ContentDialog(
-          title: controller._message ?? 'Loading',
-          content: LinearProgressIndicator(
-            value: controller._progress,
-            backgroundColor: context.colorScheme.surfaceContainer,
-          ).paddingHorizontal(16).paddingVertical(16),
+          title: controller._message ?? 'Loading'.tl,
+          content: controller._progress == null
+              ? const Center(child: ExpressiveLoadingIndicator()).paddingVertical(12)
+              : LinearProgressIndicator(
+                  value: controller._progress,
+                  backgroundColor: context.colorScheme.surfaceContainer,
+                ).paddingHorizontal(16).paddingVertical(16),
           actions: [
             FilledButton(
               onPressed: allowCancel
@@ -288,64 +294,105 @@ class ContentDialog extends StatelessWidget {
 
   final bool dismissible;
 
-  @override
-  Widget build(BuildContext context) {
-    var content = SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+  Widget _header(BuildContext context, String title) {
+    final colors = context.colorScheme;
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(20, 12, 12, 8),
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          title != null
-              ? Appbar(
-            leading: IconButton(
-              icon: const Icon(Icons.close),
-              onPressed: dismissible ? context.pop : null,
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
             ),
-            title: Text(title!),
-            backgroundColor: Colors.transparent,
-          )
-              : const SizedBox.shrink(),
-          this.content,
-          const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: actions,
-          ).paddingRight(12),
-          const SizedBox(height: 16),
+          ),
+          if (dismissible) ...[
+            const SizedBox(width: 8),
+            IconButton.filledTonal(
+              tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+              style: IconButton.styleFrom(
+                backgroundColor: colors.surfaceContainerHighest,
+                foregroundColor: colors.onSurfaceVariant,
+              ),
+              icon: const Icon(Icons.close, size: 20),
+              onPressed: context.pop,
+            ),
+          ],
         ],
       ),
     );
-    return Dialog(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: context.brightness == Brightness.dark
-            ? BorderSide(color: context.colorScheme.outlineVariant)
-            : BorderSide.none,
-      ),
-      insetPadding: context.width < 400
-          ? const EdgeInsets.symmetric(horizontal: 4)
-          : const EdgeInsets.symmetric(horizontal: 16),
-      elevation: 2,
-      shadowColor: context.colorScheme.shadow,
-      backgroundColor: context.colorScheme.surface,
-      child: AnimatedSize(
-        duration: const Duration(milliseconds: 200),
-        alignment: Alignment.topCenter,
-        child: IntrinsicWidth(
-          child: ConstrainedBox(
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    final body = MediaQuery.removePadding(
+      removeTop: true,
+      removeBottom: true,
+      context: context,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // Reserve space for the body even if large text or the keyboard
+          // leaves too little room for the full header and action stack.
+          Widget pinned(Widget child, double fraction) => ConstrainedBox(
             constraints: BoxConstraints(
-              maxWidth: 600,
-              minWidth: math.min(400, context.width - 16),
+              maxHeight: constraints.maxHeight * fraction,
             ),
-            child: MediaQuery.removePadding(
-              removeTop: true,
-              removeBottom: true,
-              context: context,
-              child: content,
-            ),
-          ),
-        ),
+            child: SingleChildScrollView(primary: false, child: child),
+          );
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (title != null) pinned(_header(context, title!), .36),
+              Flexible(
+                child: SingleChildScrollView(
+                  primary: false,
+                  padding: EdgeInsets.only(bottom: actions.isEmpty ? 16 : 0),
+                  child: content,
+                ),
+              ),
+              if (actions.isNotEmpty)
+                pinned(
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: OverflowBar(
+                      alignment: MainAxisAlignment.end,
+                      overflowAlignment: OverflowBarAlignment.end,
+                      spacing: 8,
+                      overflowSpacing: 8,
+                      children: actions,
+                    ),
+                  ),
+                  .44,
+                ),
+            ],
+          );
+        },
       ),
+    );
+    return Dialog(
+      constraints: const BoxConstraints(minWidth: 400, maxWidth: 600),
+      insetPadding: EdgeInsets.all(context.width < 400 ? 8 : 16),
+      insetAnimationDuration: reduced ? Duration.zero : _fastAnimationDuration,
+      backgroundColor: context.colorScheme.surfaceContainerHigh,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      clipBehavior: Clip.antiAlias,
+      child: reduced
+          ? body
+          : AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: body,
+            ),
     );
   }
 }
@@ -389,7 +436,6 @@ Future<void> showInputDialog({
                   controller: controller,
                   decoration: InputDecoration(
                     hintText: hintText,
-                    border: const OutlineInputBorder(),
                     errorText: error,
                   ),
                 ).paddingHorizontal(12),
@@ -468,20 +514,14 @@ Future<int?> showSelectDialog({
             title: title,
             content: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Select(
-                    current: current == null ? "" : options[current!],
-                    values: options,
-                    minWidth: 156,
-                    onTap: (i) {
-                      setState(() {
-                        current = i;
-                      });
-                    },
-                  )
-                ],
+              child: Center(
+                child: Select(
+                  current: current == null ? "" : options[current!],
+                  values: options,
+                  selectedIndex: current ?? -1,
+                  minWidth: 156,
+                  onTap: (i) => setState(() => current = i),
+                ),
               ),
             ),
             actions: [

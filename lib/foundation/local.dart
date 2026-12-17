@@ -1,13 +1,11 @@
 import 'dart:convert';
-import 'dart:isolate';
 
 import 'package:flutter/widgets.dart' show ChangeNotifier;
-import 'package:flutter_saf/flutter_saf.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/comic_type.dart';
-import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/network/download.dart';
 import 'package:venera/pages/reader/reader.dart';
@@ -15,6 +13,7 @@ import 'package:venera/utils/io.dart';
 
 import 'app.dart';
 import 'history.dart';
+import 'undo_action.dart';
 
 class LocalComic with HistoryMixin implements Comic {
   @override
@@ -79,9 +78,7 @@ class LocalComic with HistoryMixin implements Comic {
         cover,
       ));
 
-  String get baseDir => (directory.contains('/') || directory.contains('\\'))
-      ? directory
-      : FilePath.join(LocalManager().path, directory);
+  String get baseDir => LocalManager()._baseDir(directory);
 
   @override
   String get description => "";
@@ -184,10 +181,17 @@ class LocalManager with ChangeNotifier {
 
   late Database _db;
 
+  // The actual row snapshots distinguish successive removals of the same ID.
+  final _pending = <({LocalComic book, String? chapter})>{};
+
   /// path to the directory where all the comics are stored
   late String path;
 
   Directory get directory => Directory(path);
+
+  String _baseDir(String name) => name.contains('/') || name.contains('\\')
+      ? name
+      : FilePath.join(path, name);
 
   void _checkNoMedia() {
     if (App.isAndroid) {
@@ -307,22 +311,39 @@ class LocalManager with ChangeNotifier {
       ''',
       [type.value],
     );
-    if (res.isEmpty) {
-      return '1';
+    var next = res.isEmpty ? 1 : int.parse(res.first[0]) + 1;
+    while (_pending.any((e) => e.book.comicType == type && e.book.id == '$next')) {
+      next++;
     }
-    return (int.parse((res.first[0])) + 1).toString();
+    return '$next';
   }
 
   Future<void> add(LocalComic comic, [String? id]) async {
-    var old = find(id ?? comic.id, comic.comicType);
-    var downloaded = comic.downloadedChapters;
-    if (old != null) {
-      downloaded.addAll(old.downloadedChapters);
+    final key = id ?? comic.id;
+    final old = find(key, comic.comicType);
+    final downloaded = [...comic.downloadedChapters, ...?old?.downloadedChapters];
+    _writeComic(comic, key, downloaded);
+    // A re-import can itself be removed before the older timer fires. A
+    // database check at expiry alone would then miss the new owner.
+    if (_pending.isNotEmpty) {
+      final addedPath = _resolvedPath(comic.baseDir);
+      _pending.removeWhere((entry) {
+        final book = entry.book;
+        if (book.id == key && book.comicType == comic.comicType) {
+          return old == null || !_sameImport(book, comic) ||
+              downloaded.contains(entry.chapter);
+        }
+        return _overlaps(addedPath, _resolvedPath(book.baseDir));
+      });
     }
+    notifyListeners();
+  }
+
+  void _writeComic(LocalComic comic, String id, List<String> downloaded) {
     _db.execute(
       'INSERT OR REPLACE INTO comics VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
       [
-        id ?? comic.id,
+        id,
         comic.title,
         comic.subtitle,
         jsonEncode(comic.tags),
@@ -334,7 +355,6 @@ class LocalManager with ChangeNotifier {
         comic.createdAt.millisecondsSinceEpoch,
       ],
     );
-    notifyListeners();
   }
 
   void remove(String id, ComicType comicType) async {
@@ -378,14 +398,10 @@ class LocalManager with ChangeNotifier {
     _db.dispose();
   }
 
-  List<LocalComic> getRecent() {
-    final res = _db.select('''
-      SELECT * FROM comics
-      ORDER BY created_at DESC
-      LIMIT 20;
-    ''');
-    return res.map((row) => LocalComic.fromRow(row)).toList();
-  }
+  bool contains(String id, ComicType type) => _db.select(
+    'SELECT 1 FROM comics WHERE id = ? AND comic_type = ? LIMIT 1',
+    [id, type.value],
+  ).isNotEmpty;
 
   int get count {
     final res = _db.select('''
@@ -558,119 +574,227 @@ class LocalManager with ChangeNotifier {
     downloadingTasks.first.resume();
   }
 
-  void deleteComic(LocalComic c, [bool removeFileOnDisk = true]) {
-    if (removeFileOnDisk) {
-      var dir = Directory(FilePath.join(path, c.directory));
-      dir.deleteIgnoreError(recursive: true);
-    }
-    // Deleting a local comic means that it's no longer available, thus both favorite and history should be deleted.
-    if (c.comicType == ComicType.local) {
-      if (HistoryManager().find(c.id, c.comicType) != null) {
-        HistoryManager().remove(c.id, c.comicType);
+  // IDs can be reassigned between opening the dialog and confirming removal.
+  bool _sameImport(LocalComic a, LocalComic b) =>
+      a.directory == b.directory &&
+      a.createdAt.millisecondsSinceEpoch == b.createdAt.millisecondsSinceEpoch;
+
+  UndoAction _undo(LocalComic book, void Function() restore,
+      {String? chapter, void Function()? expire}) {
+    final entry = (book: book, chapter: chapter);
+    _pending.add(entry);
+    return UndoAction(() {
+      if (_pending.remove(entry)) restore();
+    }, expire: () {
+      if (_pending.remove(entry)) expire?.call();
+    });
+  }
+
+  List<UndoAction> removeForUndo(
+    List<LocalComic> comics, {
+    required bool removeFiles,
+    required bool removeRelated,
+  }) {
+    final removed = <ComicID, LocalComic>{};
+    for (final selected in comics) {
+      final current = find(selected.id, selected.comicType);
+      if (current != null && _sameImport(current, selected)) {
+        removed[ComicID(current.comicType, current.id)] = current;
       }
-      var folders = LocalFavoritesManager().find(c.id, c.comicType);
-      for (var f in folders) {
-        LocalFavoritesManager().deleteComicWithId(f, c.id, c.comicType);
-      }
     }
-    remove(c.id, c.comicType);
+    if (removed.isEmpty) return [];
+    final cleanup = {
+      if (removeFiles)
+        for (final entry in removed.entries)
+          entry.key: _fileCleanup(entry.value),
+    };
+    _db.execute('BEGIN TRANSACTION;');
+    try {
+      for (final key in removed.keys) {
+        _db.execute(
+          'DELETE FROM comics WHERE id = ? AND comic_type = ?;',
+          [key.id, key.type.value],
+        );
+      }
+      _db.execute('COMMIT;');
+    } catch (e, s) {
+      _db.execute('ROLLBACK;');
+      Log.error("LocalManager", "Failed to batch delete comics: $e", s);
+      return [];
+    }
+
+    final history = <ComicID, History>{};
+    if (removeRelated) {
+      for (final item in App.history.getAll()) {
+        final key = ComicID(item.type, item.id);
+        if (removed.containsKey(key)) history[key] = item;
+      }
+      App.history.batchDeleteHistories(history.keys.toList());
+    }
+    final actions = <UndoAction>[];
+    for (final entry in removed.entries) {
+      final key = entry.key;
+      final book = entry.value;
+      final progress = history[key];
+      final favorites = <UndoAction>[
+        if (removeRelated)
+          for (final folder in App.favorites.find(key.id, key.type))
+            ?App.favorites.removeForUndo(folder, key.id, key.type),
+      ];
+      final deleteFiles = cleanup[key];
+      actions.add(_undo(book, () {
+        if (contains(key.id, key.type)) return;
+        _writeComic(book, key.id, book.downloadedChapters);
+        if (progress != null) App.history.restoreIfAbsent(progress);
+        for (final favorite in favorites) {
+          favorite.restore();
+        }
+        notifyListeners();
+      }, expire: () {
+        if (contains(key.id, key.type)) return;
+        deleteFiles?.call();
+        // Every folder's expiry deletes the same shared cover.
+        favorites.lastOrNull?.expire?.call();
+      }));
+    }
     notifyListeners();
+    return actions;
+  }
+
+  List<UndoAction> removeChaptersForUndo(LocalComic comic, List<String> chapters) {
+    final book = find(comic.id, comic.comicType);
+    if (book == null || !_sameImport(book, comic) || !book.hasChapters) return [];
+    final downloaded = book.downloadedChapters.toSet();
+    final removed = chapters.where(downloaded.contains).toSet();
+    if (removed.isEmpty) return [];
+    final remaining = book.downloadedChapters.where((id) => !removed.contains(id)).toList();
+    if (remaining.isEmpty) {
+      _db.execute('DELETE FROM comics WHERE id = ? AND comic_type = ?;',
+          [book.id, book.comicType.value]);
+    } else {
+      _writeComic(book, book.id, remaining);
+    }
+    final actions = <UndoAction>[];
+    for (final chapter in removed) {
+      actions.add(_undo(book, () {
+        final current = find(book.id, book.comicType);
+        if (current == null ? remaining.isNotEmpty : !_sameImport(current, book)) return;
+        final ids = current?.downloadedChapters.toSet() ?? <String>{};
+        if (!ids.add(chapter)) return;
+        // Merge just this chapter, retaining downloads made after removal.
+        final restored = [...book.downloadedChapters.where(ids.remove), ...ids];
+        _writeComic(current ?? book, book.id, restored);
+        notifyListeners();
+      }, chapter: chapter, expire: _fileCleanup(book, chapter)));
+    }
+    notifyListeners();
+    return actions;
+  }
+
+  // Copied imports can have absolute paths. Only direct, real children of
+  // the managed library (and their own chapter folders) are ours to remove.
+  (String, DateTime)? _ownedDirectory(LocalComic book, String? chapterDir) {
+    if (!p.isAbsolute(path) || !p.equals(p.dirname(book.baseDir), path) ||
+        p.split(book.baseDir).contains('..')) {
+      return null;
+    }
+    try {
+      var parent = directory.resolveSymbolicLinksSync();
+      for (final child in [
+        p.normalize(book.baseDir),
+        if (chapterDir != null) p.join(book.baseDir, chapterDir),
+      ]) {
+        if (FileSystemEntity.typeSync(child, followLinks: false) !=
+            FileSystemEntityType.directory) {
+          return null;
+        }
+        final resolved = Directory(child).resolveSymbolicLinksSync();
+        if (p.equals(parent, resolved) || !p.equals(parent, p.dirname(resolved))) {
+          return null;
+        }
+        parent = resolved;
+      }
+      return (parent, FileStat.statSync(parent).changed);
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  String _resolvedPath(String value) {
+    if (p.isAbsolute(value)) {
+      try {
+        return Directory(value).resolveSymbolicLinksSync().toLowerCase();
+      } on FileSystemException {
+        // The directory may not exist yet.
+      }
+    }
+    return p.normalize(value).toLowerCase();
+  }
+
+  bool _overlaps(String a, String b) =>
+      p.equals(a, b) || p.isWithin(a, b) || p.isWithin(b, a);
+
+  bool _inUse(LocalComic book, String target) {
+    if (isDownloading(book.id, book.comicType) ||
+        downloadingTasks.any((task) =>
+            task.path != null && _overlaps(target, _resolvedPath(task.path!)))) {
+      return true;
+    }
+    return _db.select(
+      'SELECT directory FROM comics WHERE id != ? OR comic_type != ?',
+      [book.id, book.comicType.value],
+    ).any((row) => _overlaps(target, _resolvedPath(_baseDir(row[0] as String))));
+  }
+
+  void Function()? _fileCleanup(LocalComic book, [String? chapter]) {
+    final name = chapter == null ? null : getChapterDirectoryName(chapter);
+    bool sharesFolder(String id) =>
+        getChapterDirectoryName(id).toLowerCase() == name?.toLowerCase();
+    if (name != null && book.downloadedChapters.any((id) => id != chapter && sharesFolder(id))) {
+      return null;
+    }
+    final original = _ownedDirectory(book, name);
+    if (original == null || _inUse(book, original.$1.toLowerCase())) return null;
+    return () {
+      final current = find(book.id, book.comicType);
+      if (current != null && (name == null || !_sameImport(current, book) ||
+          current.downloadedChapters.any(sharesFolder))) {
+        return;
+      }
+      try {
+        if (_ownedDirectory(book, name) != original ||
+            _inUse(book, original.$1.toLowerCase())) {
+          return;
+        }
+        // Detach synchronously. Async recursive deletion must never reach a
+        // new download or import that subsequently uses the original path.
+        final trash = directory.createTempSync('.removed-');
+        try {
+          Directory(original.$1).renameSync(p.join(trash.path, 'contents'));
+        } finally {
+          trash.deleteIgnoreError(recursive: true);
+        }
+      } on FileSystemException catch (e, s) {
+        Log.error('LocalManager', e, s);
+      }
+    };
+  }
+
+  void deleteComic(LocalComic c, [bool removeFileOnDisk = true]) {
+    batchDeleteComics([c], removeFileOnDisk, c.comicType == ComicType.local);
   }
 
   void deleteComicChapters(LocalComic c, List<String> chapters) {
-    if (chapters.isEmpty) {
-      return;
+    for (final action in removeChaptersForUndo(c, chapters)) {
+      action.expire?.call();
     }
-    var newDownloadedChapters = c.downloadedChapters
-        .where((e) => !chapters.contains(e))
-        .toList();
-    if (newDownloadedChapters.isNotEmpty) {
-      _db.execute(
-        'UPDATE comics SET downloadedChapters = ? WHERE id = ? AND comic_type = ?;',
-        [
-          jsonEncode(newDownloadedChapters),
-          c.id,
-          c.comicType.value,
-        ],
-      );
-    } else {
-      _db.execute(
-        'DELETE FROM comics WHERE id = ? AND comic_type = ?;',
-        [c.id, c.comicType.value],
-      );
-    }
-    var shouldRemovedDirs = <Directory>[];
-    for (var chapter in chapters) {
-      var dir = Directory(FilePath.join(
-        c.baseDir,
-        getChapterDirectoryName(chapter),
-      ));
-      if (dir.existsSync()) {
-        shouldRemovedDirs.add(dir);
-      }
-    }
-    if (shouldRemovedDirs.isNotEmpty) {
-      _deleteDirectories(shouldRemovedDirs);
-    }
-    notifyListeners();
   }
 
   void batchDeleteComics(List<LocalComic> comics, [bool removeFileOnDisk = true, bool removeFavoriteAndHistory = true]) {
-    if (comics.isEmpty) {
-      return;
+    for (final action in removeForUndo(comics,
+        removeFiles: removeFileOnDisk, removeRelated: removeFavoriteAndHistory)) {
+      action.expire?.call();
     }
-
-    var shouldRemovedDirs = <Directory>[];
-    _db.execute('BEGIN TRANSACTION;');
-    try {
-      for (var c in comics) {
-        if (removeFileOnDisk) {
-          var dir = Directory(FilePath.join(path, c.directory));
-          if (dir.existsSync()) {
-            shouldRemovedDirs.add(dir);
-          }
-        }
-        _db.execute(
-          'DELETE FROM comics WHERE id = ? AND comic_type = ?;',
-          [c.id, c.comicType.value],
-        );
-      }
-    }
-    catch(e, s) {
-      Log.error("LocalManager", "Failed to batch delete comics: $e", s);
-      _db.execute('ROLLBACK;');
-      return;
-    }
-    _db.execute('COMMIT;');
-
-    var comicIDs = comics.map((e) => ComicID(e.comicType, e.id)).toList();
-
-    if (removeFavoriteAndHistory) {
-      LocalFavoritesManager().batchDeleteComicsInAllFolders(comicIDs);
-      HistoryManager().batchDeleteHistories(comicIDs);
-    }
-
-    notifyListeners();
-
-    if (removeFileOnDisk) {
-      _deleteDirectories(shouldRemovedDirs);
-    }
-  }
-
-  /// Deletes the directories in a separate isolate to avoid blocking the UI thread.
-  static void _deleteDirectories(List<Directory> directories) {
-    Isolate.run(() async {
-      await SAFTaskWorker().init();
-      for (var dir in directories) {
-        try {
-          if (dir.existsSync()) {
-            await dir.delete(recursive: true);
-          }
-        } catch (e) {
-          continue;
-        }
-      }
-    });
   }
 
   static String getChapterDirectoryName(String name) {

@@ -27,12 +27,49 @@ if (flutterVersionName == null) {
 
 def keystorePropertiesFile = rootProject.file("key.properties")
 def keystoreProperties = new Properties()
-keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+
+def googleServices = file("google-services.json")
+// Select just one dependency graph per invocation. Keep the old local build
+// command working, but never infer a public release's Firebase project.
+def noFirebase = providers.gradleProperty("reveneraNoFirebase").map { it.toBoolean() }.getOrElse(false)
+def edition = providers.gradleProperty("reveneraEdition").getOrElse(
+        !noFirebase && googleServices.isFile() ? "private" : "foss")
+if (!(edition in ["foss", "fcm", "private"]) || (noFirebase && edition != "foss")) {
+    throw new GradleException("Use reveneraEdition=foss, fcm or private. reveneraNoFirebase=true requires foss.")
+}
+def privateBuild = edition == "private"
+def withMessaging = edition != "foss"
+if (privateBuild && !googleServices.isFile()) {
+    throw new GradleException("Private builds require android/app/google-services.json")
+}
+def withDragonIcon = privateBuild && ["color", "mono"].every {
+    file("src/dragonIcons/res/drawable-xxxhdpi/ic_dragon_${it}.png").isFile()
+}
+
+// Use JDK 25 to build, with Java and Kotlin targeting Java 17 for Android.
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
 
 android {
     namespace = "com.github.wgh136.venera"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion "28.0.13004108"
+    ndkVersion = flutter.ndkVersion
+
+    buildFeatures {
+        resValues = true
+    }
 
     packaging {
         jniLibs {
@@ -53,27 +90,53 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions{
-        jvmTarget = JavaVersion.VERSION_17
-    }
 
-    signingConfigs {
-        debug {
-            storeFile file(keystoreProperties['storeFile'])
-            storePassword keystoreProperties['storePassword']
-            keyAlias keystoreProperties['keyAlias']
-            keyPassword keystoreProperties['keyPassword']
-        }
-        release {
-            keyAlias keystoreProperties['keyAlias']
-            keyPassword keystoreProperties['keyPassword']
-            storeFile file(keystoreProperties['storeFile'])
-            storePassword keystoreProperties['storePassword']
+    // Debug builds use the local Android debug key. Never sign a release
+    // with it when the maintainer's signing properties are absent.
+    if (keystorePropertiesFile.exists()) {
+        signingConfigs {
+            release {
+                keyAlias keystoreProperties['keyAlias']
+                keyPassword keystoreProperties['keyPassword']
+                storeFile file(keystoreProperties['storeFile'])
+                storePassword keystoreProperties['storePassword']
+            }
         }
     }
 
     defaultConfig {
-        applicationId = "com.github.wgh136.venera"
+        applicationId = "com.github.gwx90.revenera" + (privateBuild ? "" : ".${edition}")
+        manifestPlaceholders["appLabel"] = privateBuild ? "ReVenera" : "ReVenera ${edition.toUpperCase(Locale.ROOT)}"
+        resValue "string", "build_edition", edition
+        if (edition == "fcm") {
+            manifestPlaceholders["applicationName"] = "com.github.wgh136.venera.PairedFcmApplication"
+        }
+        if (privateBuild) {
+            // Only generate the four Android client resources used by FCM.
+            // Never package the JSON or include its contents in parse errors.
+            def packageName = applicationId
+            try {
+                def config = new groovy.json.JsonSlurper().parse(googleServices, "UTF-8")
+                def client = config.client.find {
+                    it.client_info?.android_client_info?.package_name == packageName
+                }
+                def sender = config.project_info.project_number
+                def projectId = config.project_info.project_id
+                def appId = client.client_info.mobilesdk_app_id
+                def apiKey = client.api_key.find { it.current_key }?.current_key
+                if (!(sender ==~ /[0-9]+/) || !(projectId ==~ /[a-z][a-z0-9-]+/) ||
+                        !(appId ==~ /1:${sender}:android:[0-9a-fA-F]+/) ||
+                        !(apiKey ==~ /A[\w-]{38}/)) {
+                    throw new IllegalArgumentException()
+                }
+                resValue "string", "google_app_id", appId
+                resValue "string", "google_api_key", apiKey
+                resValue "string", "project_id", projectId
+                resValue "string", "gcm_defaultSenderId", sender
+            } catch (Exception ignored) {
+                throw new GradleException("Expected a valid Android client for ${packageName} in android/app/google-services.json")
+            }
+        }
         // You can update the following values to match your application needs.
         // For more information, see: https://docs.flutter.dev/deployment/android#reviewing-the-gradle-build-configuration.
         minSdk = flutter.minSdkVersion
@@ -82,14 +145,24 @@ android {
         versionName = flutterVersionName
     }
 
+    sourceSets.main {
+        java.srcDir(withMessaging ? "src/fcm/kotlin" : "src/local/kotlin")
+        res.srcDir(withDragonIcon ? "src/dragonIcons/res" : "src/classicIcons/res")
+        if (privateBuild) res.srcDir("src/fcm/res")
+        if (edition == "fcm") java.srcDir("src/publicFcm/kotlin")
+    }
+
     buildTypes {
         release {
             minifyEnabled true
             shrinkResources true
+            proguardFile "proguard-rules.pro"
             ndk {
                 abiFilters "armeabi-v7a", "arm64-v8a", "x86_64"
             }
-            signingConfig signingConfigs.release
+            if (keystorePropertiesFile.exists()) {
+                signingConfig signingConfigs.release
+            }
         }
         debug {
             ndk {
@@ -103,14 +176,14 @@ android {
         variant.outputs.all { output ->
             def abi = output.getFilter(com.android.build.OutputFile.ABI)
             if (variant.buildType.name == "release") {
+                def stem = "ReVenera-${variant.versionName}-${edition}"
+                outputFileName = "${stem}-${abi ?: 'universal'}.apk"
                 if (abi != null) {
-                    outputFileName = "venera-${variant.versionName}-${abi}.apk"
                     def abiVersionCode = project.ext.abiCodes.get(abi)
                     if (abiVersionCode != null) {
                         versionCodeOverride = variant.versionCode * 10 + abiVersionCode
                     }
                 } else {
-                    outputFileName = "venera-${variant.versionName}.apk"
                     versionCodeOverride = variant.versionCode * 10
                 }
             } else if (variant.buildType.name == "debug") {
@@ -127,11 +200,38 @@ android {
     }
 }
 
+if (withMessaging) {
+    androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+        variant.sources.manifests.addStaticManifestFile("src/fcm/AndroidManifest.xml")
+        if (edition == "fcm") {
+            variant.sources.manifests.addStaticManifestFile("src/publicFcm/AndroidManifest.xml")
+        }
+    }
+}
+
 flutter {
     source = "../.."
 }
 
 dependencies {
+    implementation "androidx.work:work-runtime:2.10.5"
+    implementation "com.journeyapps:zxing-android-embedded:4.3.0"
     implementation "androidx.activity:activity-ktx:1.10.1"
     implementation 'androidx.documentfile:documentfile:1.0.1'
+}
+
+if (withMessaging) {
+    apply from: "src/fcm/dependencies.gradle"
+} else {
+    // Reject accidental reintroduction via a Flutter plugin, including transitive dependencies.
+    configurations.configureEach { config ->
+        if (config.name.endsWith("RuntimeClasspath")) {
+            config.resolutionStrategy.eachDependency { dep ->
+                if (dep.requested.group in ["com.google.firebase", "com.google.android.gms",
+                        "com.google.android.play", "com.google.mlkit", "com.google.android.libraries.places"]) {
+                    throw new GradleException("Dependency not allowed in FOSS: ${dep.requested.group}:${dep.requested.name}")
+                }
+            }
+        }
+    }
 }

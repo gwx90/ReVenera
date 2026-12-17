@@ -1,361 +1,245 @@
 part of 'comic_page.dart';
 
-class _ComicChapters extends StatelessWidget {
-  const _ComicChapters({this.history, required this.groupedMode});
+class _ComicChapters extends StatefulWidget {
+  const _ComicChapters({
+    required this.chapters,
+    required this.history,
+    required this.onRead,
+  });
 
+  final ComicChapters chapters;
   final History? history;
-
-  final bool groupedMode;
+  final ValueChanged<int> onRead;
 
   @override
-  Widget build(BuildContext context) {
-    return groupedMode
-        ? _GroupedComicChapters(history)
-        : _NormalComicChapters(history);
-  }
+  State<_ComicChapters> createState() => _ComicChaptersState();
 }
 
-class _NormalComicChapters extends StatefulWidget {
-  const _NormalComicChapters(this.history);
-
-  final History? history;
-
-  @override
-  State<_NormalComicChapters> createState() => _NormalComicChaptersState();
-}
-
-class _NormalComicChaptersState extends State<_NormalComicChapters> {
-  late _ComicPageState state;
-
-  late bool reverse;
-
-  bool showAll = false;
-
-  late History? history;
-
-  late ComicChapters chapters;
-
-  @override
-  void initState() {
-    super.initState();
-    reverse = appdata.settings["reverseChapterOrder"] ?? false;
-    history = widget.history;
-  }
-
-  @override
-  void didChangeDependencies() {
-    state = context.findAncestorStateOfType<_ComicPageState>()!;
-    chapters = state.comic.chapters!;
-    super.didChangeDependencies();
-  }
-
-  @override
-  void didUpdateWidget(covariant _NormalComicChapters oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    setState(() {
-      history = widget.history;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SliverLayoutBuilder(
-      builder: (context, constrains) {
-        int length = chapters.length;
-        bool canShowAll = showAll;
-        if (!showAll) {
-          var width = constrains.crossAxisExtent - 16;
-          var crossItems = width ~/ 200;
-          if (width % 200 != 0) {
-            crossItems += 1;
-          }
-          length = math.min(length, crossItems * 8);
-          if (length == chapters.length) {
-            canShowAll = true;
-          }
-        }
-
-        return SliverMainAxisGroup(
-          slivers: [
-            SliverToBoxAdapter(
-              child: ListTile(
-                title: Text("Chapters".tl),
-                trailing: Tooltip(
-                  message: "Order".tl,
-                  child: IconButton(
-                    icon: Icon(reverse
-                        ? Icons.vertical_align_top
-                        : Icons.vertical_align_bottom_outlined),
-                    onPressed: () {
-                      setState(() {
-                        reverse = !reverse;
-                      });
-                    },
-                  ),
-                ),
-              ),
-            ),
-            SliverGrid(
-              delegate: SliverChildBuilderDelegate(
-                childCount: length,
-                (context, i) {
-                  if (reverse) {
-                    i = chapters.length - i - 1;
-                  }
-                  var key = chapters.ids.elementAt(i);
-                  var value = chapters[key]!;
-                  bool visited = (history?.readEpisode ?? {}).contains(i + 1);
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
-                    child: Material(
-                      color: context.colorScheme.surfaceContainer,
-                      borderRadius: BorderRadius.circular(16),
-                      child: InkWell(
-                        onTap: () => state.read(i + 1),
-                        borderRadius: BorderRadius.circular(16),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          child: Center(
-                            child: Text(
-                              value,
-                              maxLines: 1,
-                              textAlign: TextAlign.center,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: visited
-                                    ? context.colorScheme.outline
-                                    : null,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-              gridDelegate: const SliverGridDelegateWithFixedHeight(
-                maxCrossAxisExtent: 250,
-                itemHeight: 48,
-              ),
-            ).sliverPadding(const EdgeInsets.symmetric(horizontal: 8)),
-            if (!canShowAll)
-              SliverToBoxAdapter(
-                child: Align(
-                  alignment: Alignment.center,
-                  child: TextButton.icon(
-                    icon: const Icon(Icons.arrow_drop_down),
-                    onPressed: () {
-                      setState(() {
-                        showAll = true;
-                      });
-                    },
-                    label: Text("${"Show all".tl} (${chapters.length})"),
-                  ).paddingTop(12),
-                ),
-              ),
-            const SliverToBoxAdapter(
-              child: Divider(),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _GroupedComicChapters extends StatefulWidget {
-  const _GroupedComicChapters(this.history);
-
-  final History? history;
-
-  @override
-  State<_GroupedComicChapters> createState() => _GroupedComicChaptersState();
-}
-
-class _GroupedComicChaptersState extends State<_GroupedComicChapters>
+class _ComicChaptersState extends State<_ComicChapters>
     with SingleTickerProviderStateMixin {
-  late _ComicPageState state;
-
-  late bool reverse;
-
+  bool reverse = appdata.settings['reverseChapterOrder'] ?? false;
   bool showAll = false;
-
-  late History? history;
-
-  late ComicChapters chapters;
-
-  late TabController tabController;
-
-  late int index;
+  int group = 0;
+  TabController? tabs;
 
   @override
   void initState() {
     super.initState();
-    reverse = appdata.settings["reverseChapterOrder"] ?? false;
-    history = widget.history;
-    if (history?.group != null) {
-      index = history!.group! - 1;
-    } else {
-      index = 0;
+    final count = widget.chapters.groupCount;
+    if (count > 0) {
+      group = ((widget.history?.group ?? 1) - 1).clamp(0, count - 1);
+      tabs = TabController(length: count, initialIndex: group, vsync: this)
+        ..addListener(_selectGroup);
     }
   }
 
-  @override
-  void didChangeDependencies() {
-    state = context.findAncestorStateOfType<_ComicPageState>()!;
-    chapters = state.comic.chapters!;
-    tabController = TabController(
-      initialIndex: index,
-      length: chapters.ids.length,
-      vsync: this,
-    );
-    tabController.addListener(onTabChange);
-    super.didChangeDependencies();
-  }
-
-  void onTabChange() {
-    if (index != tabController.index) {
-      setState(() {
-        index = tabController.index;
-      });
-    }
+  void _selectGroup() {
+    if (group != tabs!.index) setState(() => group = tabs!.index);
   }
 
   @override
-  void didUpdateWidget(covariant _GroupedComicChapters oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    setState(() {
-      history = widget.history;
-    });
+  void dispose() {
+    tabs?.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return SliverLayoutBuilder(
-      builder: (context, constrains) {
-        var group = chapters.getGroupByIndex(index);
-        int length = group.length;
-        bool canShowAll = showAll;
-        if (!showAll) {
-          var width = constrains.crossAxisExtent - 16;
-          var crossItems = width ~/ 200;
-          if (width % 200 != 0) {
-            crossItems += 1;
-          }
-          length = math.min(length, crossItems * 8);
-          if (length == group.length) {
-            canShowAll = true;
-          }
-        }
-
-        return SliverMainAxisGroup(
-          slivers: [
-            SliverToBoxAdapter(
-              child: ListTile(
-                title: Text("Chapters".tl),
-                trailing: Tooltip(
-                  message: "Order".tl,
-                  child: IconButton(
-                    icon: Icon(reverse
-                        ? Icons.vertical_align_top
-                        : Icons.vertical_align_bottom_outlined),
-                    onPressed: () {
-                      setState(() {
-                        reverse = !reverse;
-                      });
-                    },
+    final chapters = widget.chapters;
+    final history = widget.history;
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final titles =
+        (chapters.isGrouped
+                ? chapters.getGroupByIndex(group).values
+                : chapters.titles)
+            .toList(growable: false);
+    // Reader takes a one-based absolute chapter, even when a group is shown.
+    final offset = chapters.groups
+        .take(group)
+        .fold<int>(0, (sum, name) => sum + chapters.getGroup(name).length);
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: _SectionHeading(
+            'Chapters'.tl,
+            Icons.format_list_numbered_rounded,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${titles.length}',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                const SizedBox(width: 8),
+                PressFeedback(
+                  child: IconButton.filledTonal(
+                    tooltip: 'Order'.tl,
+                    isSelected: reverse,
+                    icon: const Icon(Icons.vertical_align_bottom_rounded),
+                    selectedIcon: const Icon(Icons.vertical_align_top_rounded),
+                    onPressed: () => setState(() => reverse = !reverse),
                   ),
                 ),
-              ),
+              ],
             ),
-            SliverToBoxAdapter(
+          ),
+        ),
+        if (chapters.isGrouped)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 10),
               child: AppTabBar(
+                controller: tabs,
                 withUnderLine: false,
-                controller: tabController,
-                tabs: chapters.groups.map((e) => Tab(text: e)).toList(),
+                tabs: [for (final name in chapters.groups) Tab(text: name)],
               ),
             ),
-            SliverPadding(padding: const EdgeInsets.only(top: 8)),
-            SliverGrid(
-              delegate: SliverChildBuilderDelegate(
-                childCount: length,
-                (context, i) {
-                  if (reverse) {
-                    i = group.length - i - 1;
-                  }
-                  var key = group.keys.elementAt(i);
-                  var value = group[key]!;
-                  var chapterIndex = 0;
-                  for (var j = 0; j < chapters.groupCount; j++) {
-                    if (j == index) {
-                      chapterIndex += i;
-                      break;
-                    }
-                    chapterIndex += chapters.getGroupByIndex(j).length;
-                  }
-                  String rawIndex = (chapterIndex + 1).toString();
-                  String groupedIndex = "${index + 1}-${i + 1}";
-                  bool visited = false;
-                  if (history != null) {
-                    visited = history!.readEpisode.contains(groupedIndex) ||
-                        history!.readEpisode.contains(rawIndex);
-                  }
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
-                    child: Material(
-                      color: context.colorScheme.surfaceContainerLow,
-                      borderRadius: BorderRadius.circular(12),
-                      child: InkWell(
-                        onTap: () => state.read(chapterIndex + 1),
-                        borderRadius: BorderRadius.circular(12),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          child: Center(
-                            child: Text(
-                              value,
-                              maxLines: 1,
-                              textAlign: TextAlign.center,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: visited
-                                    ? context.colorScheme.outline
-                                    : null,
-                              ),
-                            ),
+          ),
+        SliverLayoutBuilder(
+          builder: (context, constraints) {
+            final columns = math.max(
+              1,
+              constraints.crossAxisExtent ~/ (142 * scale),
+            );
+            final count = showAll
+                ? titles.length
+                : math.min(titles.length, columns * 8);
+            return SliverMainAxisGroup(
+              slivers: [
+                SliverGrid.builder(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    crossAxisSpacing: 6,
+                    mainAxisSpacing: 6,
+                    mainAxisExtent: math.max(52, 38 * scale + 14),
+                  ),
+                  itemCount: count,
+                  itemBuilder: (context, index) {
+                    final i = reverse ? titles.length - index - 1 : index;
+                    final chapter = offset + i + 1;
+                    final visited =
+                        history != null &&
+                        (history.readEpisode.contains('$chapter') ||
+                            (chapters.isGrouped &&
+                                history.readEpisode.contains(
+                                  '${group + 1}-${i + 1}',
+                                )));
+                    final current =
+                        history != null &&
+                        (chapters.isGrouped && history.group != null
+                            ? history.group == group + 1 && history.ep == i + 1
+                            : history.ep == chapter);
+                    return _ChapterTile(
+                      title: titles[i],
+                      current: current,
+                      visited: visited,
+                      onPressed: () => widget.onRead(chapter),
+                    );
+                  },
+                ),
+                if (count < titles.length)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: PressFeedback(
+                        child: FilledButton.tonalIcon(
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(48, 48),
                           ),
+                          icon: const Icon(Icons.expand_more_rounded),
+                          label: Text(
+                            '${"Show all".tl} (${titles.length})',
+                            textAlign: TextAlign.center,
+                          ),
+                          onPressed: () => setState(() => showAll = true),
                         ),
                       ),
                     ),
-                  );
-                },
-              ),
-              gridDelegate: const SliverGridDelegateWithFixedHeight(
-                maxCrossAxisExtent: 250,
-                itemHeight: 48,
-              ),
-            ).sliverPadding(const EdgeInsets.symmetric(horizontal: 8)),
-            if (!canShowAll)
-              SliverToBoxAdapter(
-                child: Align(
-                  alignment: Alignment.center,
-                  child: TextButton.icon(
-                    icon: const Icon(Icons.arrow_drop_down),
-                    onPressed: () {
-                      setState(() {
-                        showAll = true;
-                      });
-                    },
-                    label: Text("${"Show all".tl} (${group.length})"),
-                  ).paddingTop(12),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _ChapterTile extends StatelessWidget {
+  const _ChapterTile({
+    required this.title,
+    required this.current,
+    required this.visited,
+    required this.onPressed,
+  });
+  final String title;
+  final bool current;
+  final bool visited;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    final ink = current
+        ? colors.onPrimaryContainer
+        : visited
+        ? colors.onSurfaceVariant
+        : colors.onSurface;
+    return Semantics(
+      button: true,
+      selected: current,
+      child: PressFeedback(
+        child: Tooltip(
+          message: title,
+          excludeFromSemantics: true,
+          child: Material(
+            color: current
+                ? colors.primaryContainer
+                : visited
+                ? colors.surfaceContainerLow
+                : colors.surfaceContainer,
+            borderRadius: BorderRadius.circular(current ? 26 : 16),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onPressed,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (current || visited) ...[
+                      Icon(
+                        current ? Icons.menu_book_rounded : Icons.check_rounded,
+                        size: 18,
+                        color: ink,
+                        semanticLabel: current ? 'Reading'.tl : 'Read'.tl,
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Flexible(
+                      child: Text(
+                        title,
+                        maxLines: 2,
+                        textAlign: TextAlign.center,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          height: 1.25,
+                          color: ink,
+                          fontWeight: current
+                              ? FontWeight.w700
+                              : visited
+                              ? FontWeight.w400
+                              : FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            const SliverToBoxAdapter(
-              child: Divider(),
             ),
-          ],
-        );
-      },
+          ),
+        ),
+      ),
     );
   }
 }

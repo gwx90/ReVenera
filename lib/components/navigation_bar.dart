@@ -32,6 +32,7 @@ class NaviPane extends StatefulWidget {
   const NaviPane({
     required this.paneItems,
     required this.paneActions,
+    this.searchAction,
     required this.pageBuilder,
     this.initialPage = 0,
     this.onPageChanged,
@@ -43,6 +44,9 @@ class NaviPane extends StatefulWidget {
   final List<PaneItemEntry> paneItems;
 
   final List<PaneActionEntry> paneActions;
+
+  // Search is an action on the current tab, never a fifth destination.
+  final PaneActionEntry? searchAction;
 
   final Widget Function(int page) pageBuilder;
 
@@ -67,8 +71,39 @@ typedef NaviItemTapListener = void Function(int);
 class NaviPaneState extends State<NaviPane>
     with SingleTickerProviderStateMixin {
   bool _canPop = true;
+  _FloatingSearchRoute? _floatingSearch;
+
+  // Let the search route own the bar during both legs of the transition.
+  // Keep the current tab mounted underneath, including its scroll position.
+  void openFloatingSearch(Widget page) {
+    if (_floatingSearch != null) return;
+    final route = _FloatingSearchRoute(
+      page,
+      reduced: MediaQuery.disableAnimationsOf(context),
+    );
+    widget.navigatorKey.currentState!.push(route);
+    _floatingSearch = route;
+    mainViewUpdateHandler?.call();
+    route.completed.then((_) {
+      if (!mounted) return;
+      _floatingSearch = null;
+      mainViewUpdateHandler?.call();
+    });
+  }
+
+  FloatingNavigation floatingBar({FloatingSearchField? input}) =>
+      FloatingNavigation(
+        items: widget.paneItems,
+        selectedIndex: currentPage,
+        onSelected: updatePage,
+        searchAction: input != null || FloatingNavigation.searchEnabled(context)
+            ? widget.searchAction
+            : null,
+        input: input,
+      );
 
   late int _currentPage = widget.initialPage;
+  int _pageDirection = 1;
 
   int get currentPage => _currentPage;
 
@@ -92,20 +127,19 @@ class NaviPaneState extends State<NaviPane>
     _naviItemTapListeners.remove(listener);
   }
 
-  static const _kBottomBarHeight = 58.0;
+  static const _kBottomBarHeight = 64.0;
 
-  static const _kFoldedSideBarWidth = 72.0;
+  static const _kFoldedSideBarWidth = 84.0;
 
-  static const _kSideBarWidth = 224.0;
+  static const _kSideBarWidth = 280.0;
 
-  static const _kTopBarHeight = 48.0;
+  static const _kTopBarHeight = 64.0;
 
   double get bottomBarHeight =>
-      _kBottomBarHeight + MediaQuery.of(context).padding.bottom;
-
-  void onNavigatorStateChange() {
-    onRebuild(context);
-  }
+      (appdata.settings['floatingBar'] == true
+          ? FloatingNavigation.height + 2 * FloatingNavigation.margin
+          : _kBottomBarHeight) +
+      MediaQuery.paddingOf(context).bottom;
 
   void updatePage(int index) {
     for (var listener in _naviItemTapListeners) {
@@ -118,6 +152,7 @@ class NaviPaneState extends State<NaviPane>
       return;
     }
     setState(() {
+      _pageDirection = (index - currentPage).sign;
       currentPage = index;
     });
     mainViewUpdateHandler?.call();
@@ -131,49 +166,40 @@ class NaviPaneState extends State<NaviPane>
       upperBound: 3,
       vsync: this,
     );
-    widget.observer.addListener(onNavigatorStateChange);
     super.initState();
   }
 
   @override
   void dispose() {
     controller.dispose();
-    widget.observer.removeListener(onNavigatorStateChange);
     super.dispose();
-  }
-
-  double targetFormContext(BuildContext context) {
-    var width = MediaQuery.of(context).size.width;
-    double target = 0;
-    if (width > changePoint) {
-      target = 2;
-    }
-    if (width > changePoint2) {
-      target = 3;
-    }
-    return target;
   }
 
   double? animationTarget;
 
-  void onRebuild(BuildContext context) {
-    double target = targetFormContext(context);
-    if (controller.value != target || animationTarget != target) {
-      if (controller.isAnimating) {
-        if (animationTarget == target) {
-          return;
-        } else {
-          controller.stop();
-        }
-      }
-      controller.animateTo(target);
-      animationTarget = target;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final width = MediaQuery.sizeOf(context).width;
+    final target = width > changePoint2
+        ? 3.0
+        : width > changePoint
+        ? 2.0
+        : 0.0;
+    if (animationTarget == target) return;
+    // The compact top bar needs the entire width on its first frame.
+    if (animationTarget == null ||
+        target == 0 ||
+        MediaQuery.disableAnimationsOf(context)) {
+      controller.value = target;
+    } else {
+      controller.animateTo(target, curve: Curves.easeOutCubic);
     }
+    animationTarget = target;
   }
 
   @override
   Widget build(BuildContext context) {
-    onRebuild(context);
     final mq = MediaQuery.of(context);
     final sideInsets = (App.isMobile && mq.orientation == Orientation.landscape)
         ? EdgeInsets.only(
@@ -192,30 +218,29 @@ class NaviPaneState extends State<NaviPane>
       popGesture: App.isIOS && context.width >= changePoint,
       child: AnimatedBuilder(
         animation: controller,
+        child: buildMainView(),
         builder: (context, child) {
           final value = controller.value;
           Widget content = Stack(
             children: [
-              Positioned(
-                left: _kFoldedSideBarWidth * ((value - 2.0).clamp(-1.0, 0.0)),
-                top: 0,
-                bottom: 0,
-                child: buildLeft(),
-              ),
+              if (value > 1)
+                Positioned(
+                  left: _kFoldedSideBarWidth * ((value - 2.0).clamp(-1.0, 0.0)),
+                  top: 0,
+                  bottom: 0,
+                  child: buildLeft(),
+                ),
               Positioned.fill(
                 left:
                     _kFoldedSideBarWidth * ((value - 1).clamp(0, 1)) +
                     (_kSideBarWidth - _kFoldedSideBarWidth) *
                         ((value - 2).clamp(0, 1)),
-                child: buildMainView(),
+                child: child!,
               ),
             ],
           );
           if (sideInsets != EdgeInsets.zero) {
-            content = Padding(
-              padding: sideInsets,
-              child: content,
-            );
+            content = Padding(padding: sideInsets, child: content);
           }
           return content;
         },
@@ -250,7 +275,7 @@ class NaviPaneState extends State<NaviPane>
             onGenerateRoute: (settings) => AppPageRoute(
               preventRebuild: false,
               builder: (context) {
-                return _NaviMainView(state: this);
+                return ThemeReveal(child: _NaviMainView(state: this));
               },
             ),
           ),
@@ -259,290 +284,255 @@ class NaviPaneState extends State<NaviPane>
     );
   }
 
-  Widget buildMainViewContent() {
-    return widget.pageBuilder(currentPage);
-  }
+  List<PaneActionEntry> get _actions => [
+    ?widget.searchAction,
+    ...widget.paneActions,
+  ];
 
-  Widget buildTop() {
+  Widget buildTop({required bool searchAtBottom}) {
+    final colors = context.colorScheme;
+    final home = currentPage == 0;
+    final title = Text(
+      home ? App.name : widget.paneItems[currentPage].label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.headlineMedium,
+    );
     return Material(
-      child: Container(
-        padding: const EdgeInsets.only(left: 16, right: 16),
-        height: _kTopBarHeight,
-        width: double.infinity,
-        child: Row(
-          children: [
-            Text(
-              widget.paneItems[currentPage].label,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const Spacer(),
-            for (var action in widget.paneActions)
-              Tooltip(
-                message: action.label,
-                child: IconButton(
-                  icon: Icon(action.icon),
-                  onPressed: action.onTap,
-                ),
+      color: home ? colors.surfaceContainerLow : colors.surface,
+      child: SafeArea(
+        bottom: false,
+        child: SizedBox(
+          height: _kTopBarHeight,
+          child: Row(
+            children: [
+              const SizedBox(width: 16),
+              if (home) ...[const _BookMark(), const SizedBox(width: 10)],
+              Expanded(
+                child: home
+                    ? FittedBox(
+                        alignment: AlignmentDirectional.centerStart,
+                        fit: BoxFit.scaleDown,
+                        child: title,
+                      )
+                    : title,
               ),
-          ],
+              for (final action
+                  in searchAtBottom ? widget.paneActions : _actions)
+                if (home && action == widget.searchAction)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(start: 8, end: 4),
+                    child: HomeAction(action.label, action.icon, action.onTap),
+                  )
+                else
+                  IconButton.filledTonal(
+                    tooltip: action.label,
+                    icon: Icon(action.icon),
+                    onPressed: action.onTap,
+                  ),
+              const SizedBox(width: 12),
+            ],
+          ),
         ),
       ),
     );
   }
 
   Widget buildBottom() {
-    return Material(
-      textStyle: Theme.of(context).textTheme.labelSmall,
-      elevation: 0,
-      child: Container(
-        height: _kBottomBarHeight,
-        decoration: BoxDecoration(
-          border: Border(
-            top: BorderSide(
-              color: Theme.of(context).colorScheme.outlineVariant,
-              width: 1,
+    return NavigationBar(
+      height: _kBottomBarHeight,
+      indicatorColor: context.colorScheme.primary,
+      selectedIndex: currentPage,
+      onDestinationSelected: (index) {
+        AppHaptics.select();
+        updatePage(index);
+      },
+      animationDuration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 320),
+      destinations: [
+        for (final entry in widget.paneItems)
+          NavigationDestination(
+            icon: Icon(entry.icon),
+            selectedIcon: Icon(
+              entry.activeIcon,
+              color: context.colorScheme.onPrimary,
             ),
+            label: entry.label,
           ),
-        ),
-        child: Row(
-          children: List<Widget>.generate(widget.paneItems.length, (index) {
-            return Expanded(
-              child: _SingleBottomNaviWidget(
-                enabled: currentPage == index,
-                entry: widget.paneItems[index],
-                onTap: () {
-                  updatePage(index);
-                },
-                key: ValueKey(index),
-              ),
-            );
-          }),
-        ),
-      ),
+      ],
     );
   }
 
   Widget buildLeft() {
-    final value = controller.value;
-    const paddingHorizontal = 12.0;
-    return Material(
-      child: Container(
-        width:
-            _kFoldedSideBarWidth +
-            (_kSideBarWidth - _kFoldedSideBarWidth) * ((value - 2).clamp(0, 1)),
-        height: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: paddingHorizontal),
-        decoration: BoxDecoration(
-          border: Border(
-            right: BorderSide(
-              color: Theme.of(context).colorScheme.outlineVariant,
-              width: 1.0,
-            ),
+    final expanded = controller.value == 3;
+    final colors = context.colorScheme;
+    return SizedBox(
+      width:
+          _kFoldedSideBarWidth +
+          (_kSideBarWidth - _kFoldedSideBarWidth) *
+              ((controller.value - 2).clamp(0, 1)),
+      child: Material(
+        color: colors.surfaceContainerLow,
+        child: SafeArea(
+          left: false,
+          right: false,
+          child: CustomScrollView(
+            primary: false,
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 16,
+                ),
+                sliver: SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Column(
+                    children: [
+                      Row(
+                        mainAxisAlignment: expanded
+                            ? MainAxisAlignment.start
+                            : MainAxisAlignment.center,
+                        children: [
+                          if (expanded) const SizedBox(width: 10),
+                          const _BookMark(),
+                          if (expanded) ...[
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                App.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 24),
+                      for (final (index, item) in widget.paneItems.indexed)
+                        _RailButton(
+                          label: item.label,
+                          icon: currentPage == index
+                              ? item.activeIcon
+                              : item.icon,
+                          selected: currentPage == index,
+                          expanded: expanded,
+                          onTap: () => updatePage(index),
+                        ),
+                      const Spacer(),
+                      const SizedBox(height: 16),
+                      for (final action in _actions)
+                        _RailButton(
+                          label: action.label,
+                          icon: action.icon,
+                          expanded: expanded,
+                          onTap: action.onTap,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        child: Column(
-          children: [
-            const SizedBox(height: 16),
-            SizedBox(height: MediaQuery.of(context).padding.top),
-            ...List<Widget>.generate(
-              widget.paneItems.length,
-              (index) => _SideNaviWidget(
-                enabled: currentPage == index,
-                entry: widget.paneItems[index],
-                showTitle: value == 3,
-                onTap: () {
-                  updatePage(index);
-                },
-                key: ValueKey(index),
+      ),
+    );
+  }
+}
+
+class _BookMark extends StatelessWidget {
+  const _BookMark();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(
+        color: colors.primary,
+        borderRadius: const BorderRadius.all(Radius.circular(16))
+            .copyWith(bottomRight: const Radius.circular(5)),
+      ),
+      child: ValueListenableBuilder(
+        valueListenable: launcherIcons,
+        builder: (_, icon, _) => icon == null
+            ? Icon(Icons.auto_stories_rounded, size: 23, color: colors.onPrimary)
+            : Image.memory(icon.mask, color: colors.onPrimary, gaplessPlayback: true),
+      ),
+    );
+  }
+}
+
+class _RailButton extends StatelessWidget {
+  const _RailButton({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+    required this.expanded,
+    this.selected = false,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+  final bool expanded;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    final foreground = selected ? colors.onPrimary : colors.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: Tooltip(
+          message: expanded ? '' : label,
+          child: Material(
+            animationDuration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 240),
+            color: selected ? colors.primary : colors.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(selected ? 28 : 16),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              child: SizedBox(
+                height: expanded ? 64 : 52,
+                child: Row(
+                  mainAxisAlignment: expanded
+                      ? MainAxisAlignment.start
+                      : MainAxisAlignment.center,
+                  children: [
+                    if (expanded) const SizedBox(width: 16),
+                    Icon(icon, color: foreground),
+                    if (expanded) ...[
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(
+                                color: foreground,
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                              ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                    ],
+                  ],
+                ),
               ),
             ),
-            const Spacer(),
-            ...List<Widget>.generate(
-              widget.paneActions.length,
-              (index) => _PaneActionWidget(
-                entry: widget.paneActions[index],
-                showTitle: value == 3,
-                key: ValueKey(index + widget.paneItems.length),
-              ),
-            ),
-            const SizedBox(height: 16),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SideNaviWidget extends StatelessWidget {
-  const _SideNaviWidget({
-    required this.enabled,
-    required this.entry,
-    required this.onTap,
-    required this.showTitle,
-    super.key,
-  });
-
-  final bool enabled;
-
-  final PaneItemEntry entry;
-
-  final VoidCallback onTap;
-
-  final bool showTitle;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final icon = Icon(enabled ? entry.activeIcon : entry.icon);
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        height: 38,
-        decoration: BoxDecoration(
-          color: enabled ? colorScheme.primaryContainer : null,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: showTitle
-            ? Row(
-                children: [icon, const SizedBox(width: 12), Text(entry.label)],
-              )
-            : Align(alignment: Alignment.centerLeft, child: icon),
-      ),
-    ).paddingVertical(4);
-  }
-}
-
-class _PaneActionWidget extends StatelessWidget {
-  const _PaneActionWidget({
-    required this.entry,
-    required this.showTitle,
-    super.key,
-  });
-
-  final PaneActionEntry entry;
-
-  final bool showTitle;
-
-  @override
-  Widget build(BuildContext context) {
-    final icon = Icon(entry.icon);
-    return InkWell(
-      onTap: entry.onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        height: 38,
-        child: showTitle
-            ? Row(
-                children: [icon, const SizedBox(width: 12), Text(entry.label)],
-              )
-            : Align(alignment: Alignment.centerLeft, child: icon),
-      ),
-    ).paddingVertical(4);
-  }
-}
-
-class _SingleBottomNaviWidget extends StatefulWidget {
-  const _SingleBottomNaviWidget({
-    required this.enabled,
-    required this.entry,
-    required this.onTap,
-    super.key,
-  });
-
-  final bool enabled;
-
-  final PaneItemEntry entry;
-
-  final VoidCallback onTap;
-
-  @override
-  State<_SingleBottomNaviWidget> createState() =>
-      _SingleBottomNaviWidgetState();
-}
-
-class _SingleBottomNaviWidgetState extends State<_SingleBottomNaviWidget>
-    with SingleTickerProviderStateMixin {
-  late AnimationController controller;
-
-  bool isHovering = false;
-
-  @override
-  void dispose() {
-    controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  void didUpdateWidget(covariant _SingleBottomNaviWidget oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.enabled != widget.enabled) {
-      if (widget.enabled) {
-        controller.forward(from: 0);
-      } else {
-        controller.reverse(from: 1);
-      }
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    controller = AnimationController(
-      value: widget.enabled ? 1 : 0,
-      vsync: this,
-      duration: _fastAnimationDuration,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: CurvedAnimation(parent: controller, curve: Curves.ease),
-      builder: (context, child) {
-        return MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (details) => setState(() => isHovering = true),
-          onExit: (details) => setState(() => isHovering = false),
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: widget.onTap,
-            child: buildContent(),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget buildContent() {
-    final value = controller.value;
-    final colorScheme = Theme.of(context).colorScheme;
-    final icon = Icon(
-      widget.enabled ? widget.entry.activeIcon : widget.entry.icon,
-    );
-    return Center(
-      child: Container(
-        width: 64,
-        height: 28,
-        decoration: BoxDecoration(
-          borderRadius: const BorderRadius.all(Radius.circular(32)),
-          color: isHovering ? colorScheme.surfaceContainer : Colors.transparent,
-        ),
-        child: Center(
-          child: Container(
-            width: 32 + value * 32,
-            height: 28,
-            decoration: BoxDecoration(
-              borderRadius: const BorderRadius.all(Radius.circular(32)),
-              color: value != 0
-                  ? colorScheme.secondaryContainer
-                  : Colors.transparent,
-            ),
-            child: Center(child: icon),
           ),
         ),
       ),
@@ -669,24 +659,146 @@ class _NaviMainViewState extends State<_NaviMainView> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    var shouldShowAppBar = state.controller.value < 2;
-    return Column(
-      children: [
-        if (shouldShowAppBar) state.buildTop().paddingTop(context.padding.top),
-        Expanded(
-          child: MediaQuery.removePadding(
-            context: context,
-            removeTop: shouldShowAppBar,
-            child: AnimatedSwitcher(
-              duration: _fastAnimationDuration,
-              child: state.buildMainViewContent(),
+  void dispose() {
+    state.mainViewUpdateHandler = null;
+    super.dispose();
+  }
+
+  // Move in tab order, with a shorter crossfade than the slide. Keep the
+  // outgoing page out of hit testing, accessibility and shared-element flights.
+  Widget _pages(MediaQueryData media, bool compact, double bottom) {
+    const ease = Cubic(.2, 0, 0, 1);
+    const fade = Interval(0, .5, curve: ease);
+    final index = state.currentPage;
+    final home = index == 0;
+    final slide = compact && !media.disableAnimations;
+    return AnimatedSwitcher(
+      duration: media.disableAnimations
+          ? Duration.zero
+          : compact
+          ? const Duration(milliseconds: 380)
+          : _fastAnimationDuration,
+      // If a second tab change interrupts a slide, keep only the latest exit.
+      layoutBuilder: (current, previous) => Stack(
+        fit: StackFit.expand,
+        children: [
+          if (!media.disableAnimations && previous.isNotEmpty) previous.last,
+          ?current,
+        ],
+      ),
+      transitionBuilder: (child, progress) {
+        final (tab, entryDirection) =
+            (child.key! as ValueKey<(int, int)>).value;
+        final leaving = tab != index;
+        // When interrupted mid-entry, retrace the same curve from the
+        // current position instead of jumping to the normal exit path.
+        final exit = leaving && progress.status != AnimationStatus.forward;
+        final direction = exit ? (tab - index).sign : entryDirection;
+        return IgnorePointer(
+          ignoring: leaving,
+          child: ExcludeSemantics(
+            excluding: leaving,
+            child: HeroMode(
+              enabled: !leaving,
+              child: FadeTransition(
+                opacity: slide
+                    ? progress.drive(
+                        CurveTween(curve: exit ? fade.flipped : fade),
+                      )
+                    : progress,
+                child: SlideTransition(
+                  textDirection: Directionality.of(context),
+                  position: progress
+                      .drive(CurveTween(curve: exit ? ease.flipped : ease))
+                      .drive(
+                        Tween(
+                          begin: Offset(slide ? direction * .5 : 0, 0),
+                          end: Offset.zero,
+                        ),
+                      ),
+                  child: child,
+                ),
+              ),
             ),
           ),
+        );
+      },
+      // Each tab owns its insets throughout its exit. Home scrolls behind the
+      // floating bar, while fixed actions on other tabs must stay above it.
+      child: Padding(
+        key: ValueKey((index, state._pageDirection)),
+        padding: EdgeInsets.only(bottom: home ? 0 : bottom),
+        child: MediaQuery(
+          data: media
+              .removePadding(removeTop: compact, removeBottom: compact)
+              .copyWith(
+                padding: media.padding.copyWith(
+                  top: compact ? 0 : media.padding.top,
+                  bottom: compact ? (home ? bottom : 0) : media.padding.bottom,
+                ),
+              ),
+          child: state.widget.pageBuilder(index),
         ),
-        if (shouldShowAppBar)
-          state.buildBottom().paddingBottom(context.padding.bottom),
-      ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width <= changePoint;
+    final media = MediaQuery.of(context);
+    return ListenableBuilder(
+      listenable: appdata.settings,
+      builder: (context, _) {
+        final floating = FloatingNavigation.enabled(context);
+        final home = state.currentPage == 0;
+        final bottom = floating ? state.bottomBarHeight : 0.0;
+        return ColoredBox(
+          color: home
+              ? context.colorScheme.surfaceContainerLow
+              : context.colorScheme.surface,
+          child: Column(
+            children: [
+              if (compact)
+                state.buildTop(
+                  searchAtBottom: FloatingNavigation.searchEnabled(context),
+                ),
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _pages(media, compact, bottom),
+                    if (floating)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        // The new route is offstage on its first frame and gone
+                        // on its last. Keep the original bar at both endpoints.
+                        child: AnimatedBuilder(
+                          animation:
+                              state._floatingSearch?.animation ??
+                              kAlwaysDismissedAnimation,
+                          child: state.floatingBar(),
+                          builder: (_, bar) => Offstage(
+                            offstage: state._floatingSearch?.showsBar ?? false,
+                            child: bar,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (compact && !floating)
+                MediaQuery.removePadding(
+                  context: context,
+                  removeTop: true, // buildTop already consumes the status bar.
+                  child: state.buildBottom(),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

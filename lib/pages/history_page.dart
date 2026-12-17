@@ -1,9 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
-import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/history.dart';
+import 'package:venera/foundation/undo_action.dart';
 import 'package:venera/utils/translations.dart';
 
 class HistoryPage extends StatefulWidget {
@@ -23,6 +23,7 @@ class _HistoryPageState extends State<HistoryPage> {
   @override
   void dispose() {
     HistoryManager().removeListener(onUpdate);
+    _removals.dispose();
     super.dispose();
   }
 
@@ -65,23 +66,19 @@ class _HistoryPageState extends State<HistoryPage> {
     });
   }
 
-  void _removeHistory(History comic) {
-    if (comic.sourceKey.startsWith("Unknown")) {
-      HistoryManager().remove(
-        comic.id,
-        ComicType(int.parse(comic.sourceKey.split(':')[1])),
-      );
-    } else if (comic.sourceKey == 'local') {
-      HistoryManager().remove(
-        comic.id,
-        ComicType.local,
-      );
-    } else {
-      HistoryManager().remove(
-        comic.id,
-        ComicType(comic.sourceKey.hashCode),
-      );
-    }
+  final _removals = RemovalController();
+
+  Future<void> _removeHistory(Iterable<History> records) {
+    final entries = records.toList();
+    return _removals.remove(entries, () {
+      HistoryManager().batchDeleteHistories([
+        for (final comic in entries) ComicID(comic.type, comic.id),
+      ]);
+      _removals.remember([
+        for (final entry in entries)
+          UndoAction(() => HistoryManager().restoreIfAbsent(entry)),
+      ]);
+    });
   }
 
   void _refreshHistory(History comic) async {
@@ -166,23 +163,12 @@ class _HistoryPageState extends State<HistoryPage> {
         tooltip: "Delete".tl,
         onPressed: selectedComics.isEmpty
             ? null
-            : () {
-                final comicsToDelete = List<History>.from(selectedComics.keys);
-                setState(() {
-                  multiSelectMode = false;
-                  selectedComics.clear();
-                });
-
-                for (final comic in comicsToDelete) {
-                  _removeHistory(comic);
-                }
-              },
+            : () => _removeHistory(selectedComics.keys.toList()),
       ),
     ];
 
     List<Widget> normalActions = [
-      IconButton(
-        icon: const Icon(Icons.refresh),
+      ExpressiveRefreshButton(
         tooltip: 'Refresh All Histories'.tl,
         onPressed: _refreshAllHistories,
       ),
@@ -206,17 +192,18 @@ class _HistoryPageState extends State<HistoryPage> {
               actions: [
                 Button.outlined(
                   onPressed: () {
-                    HistoryManager().clearUnfavoritedHistory();
                     context.pop();
+                    _removeHistory(
+                      comics.where((c) => !App.favorites.isExist(c.id, c.type)),
+                    );
                   },
                   child: Text('Clear Unfavorited'.tl),
                 ),
-                const SizedBox(width: 4),
                 Button.filled(
                   color: context.colorScheme.error,
                   onPressed: () {
-                    HistoryManager().clearHistory();
                     context.pop();
+                    _removeHistory(comics);
                   },
                   child: Text('Clear'.tl),
                 ),
@@ -244,6 +231,7 @@ class _HistoryPageState extends State<HistoryPage> {
         }
       },
       child: Scaffold(
+        floatingActionButton: RemovalUndoButton(_removals),
         body: SmoothCustomScrollView(
           slivers: [
             SliverAppbar(
@@ -273,6 +261,8 @@ class _HistoryPageState extends State<HistoryPage> {
             SliverGridComics(
               comics: comics,
               selections: selectedComics,
+              removals: _removals,
+              onRemove: multiSelectMode ? null : (c) => _removeHistory([c as History]),
               onLongPressed: null,
               onTap: multiSelectMode
                   ? (c, heroID) {
@@ -294,7 +284,7 @@ class _HistoryPageState extends State<HistoryPage> {
               menuBuilder: (c) {
                 return [
                   MenuEntry(
-                    icon: Icons.refresh,
+                    icon: Icons.refresh_rounded,
                     text: 'Refresh Info'.tl,
                     onClick: () {
                       _refreshHistory(c as History);
@@ -305,12 +295,13 @@ class _HistoryPageState extends State<HistoryPage> {
                     text: 'Remove'.tl,
                     color: context.colorScheme.error,
                     onClick: () {
-                      _removeHistory(c as History);
+                      _removeHistory([c as History]);
                     },
                   ),
                 ];
               },
             ),
+            _removals.bottomGap,
           ],
         ),
       ),

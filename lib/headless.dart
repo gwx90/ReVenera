@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:venera/utils/data_sync.dart';
+import 'package:venera/foundation/comic_source/catalog.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/pages/comic_source_page.dart';
@@ -53,7 +54,10 @@ Future<void> runHeadlessMode(List<String> args) async {
     case 'updatescript':
       if (subCommand == 'all') {
         cliPrint({'status': 'running', 'message': 'Checking for comic source script updates...'});
-        await ComicSourcePage.checkComicSourceUpdate();
+        if (await ComicSourcePage.checkComicSourceUpdate() < 0) {
+          cliPrint({'status': 'error', 'message': 'Could not load the source catalog.'});
+          exit(1);
+        }
         var updates = ComicSourceManager().availableUpdates;
         if (updates.isEmpty) {
           cliPrint({'status': 'success', 'message': 'No updates found.'});
@@ -87,7 +91,14 @@ Future<void> runHeadlessMode(List<String> args) async {
                 }
               };
               try {
-                await ComicSourcePage.update(source, false);
+                final entry = updates[key]!;
+                // Do not switch a script to a different publisher unattended.
+                if (entry.url != source.url &&
+                    officialScriptMirror(source.url) != entry.url &&
+                    officialScriptMirror(entry.url) != source.url) {
+                  throw StateError('Confirm the new script URL in the app first.');
+                }
+                await ComicSourcePage.update(source, entry: entry, showLoading: false);
                 updated++;
                 cliPrint({
                   'status': 'running',
@@ -108,14 +119,15 @@ Future<void> runHeadlessMode(List<String> args) async {
             }
           }
           cliPrint({
-            'status': 'success',
-            'message': 'All scripts updated.',
+            'status': errors == 0 ? 'success' : 'error',
+            'message': errors == 0 ? 'All scripts updated.' : 'Some scripts could not be updated.',
             'data': {
               'total': total,
               'updated': updated,
               'errors': errors,
             }
           });
+          if (errors != 0) exit(1);
         }
       } else {
         cliPrint({'status': 'error', 'message': 'Invalid updatescript command. Use "all".'});

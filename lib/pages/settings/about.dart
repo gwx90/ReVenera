@@ -26,9 +26,11 @@ class _AboutSettingsState extends State<AboutSettings> {
                 borderRadius: BorderRadius.circular(136),
               ),
               clipBehavior: Clip.antiAlias,
-              child: const Image(
-                image: AssetImage("assets/app_icon.png"),
-                filterQuality: FilterQuality.medium,
+              child: ValueListenableBuilder(
+                valueListenable: launcherIcons,
+                builder: (_, icon, _) => icon == null
+                    ? Image.asset('assets/app_icon.png')
+                    : Image.memory(icon.image, gaplessPlayback: true),
               ),
             ),
           ),
@@ -37,46 +39,58 @@ class _AboutSettingsState extends State<AboutSettings> {
           children: [
             const SizedBox(height: 8),
             Text(
-              "V${App.version}",
-              style: const TextStyle(fontSize: 16),
+              [
+                App.name,
+                if (App.androidEdition case 'foss' || 'fcm')
+                  App.androidEdition!.toUpperCase(),
+                App.version,
+              ].join('  '),
+              style: Theme.of(context).textTheme.titleLarge,
             ),
-            Text("Venera is a free and open-source app for comic reading.".tl),
+            Text("ReVenera is a free and open-source app for comic reading.".tl),
             const SizedBox(height: 8),
           ],
         ).toSliver(),
+        if (App.androidEdition != 'foss') ...[
+          ListTile(
+            title: Text("Check for updates".tl),
+            trailing: FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(64, 48)),
+              onPressed: isCheckingUpdate
+                  ? null
+                  : () {
+                      setState(() {
+                        isCheckingUpdate = true;
+                      });
+                      checkUpdateUi().then((value) {
+                        if (!mounted) return;
+                        setState(() {
+                          isCheckingUpdate = false;
+                        });
+                      });
+                    },
+              child: isCheckingUpdate
+                  ? const ExpressiveLoadingIndicator(size: 20)
+                  : Text("Check".tl),
+            ),
+          ).toSliver(),
+          _SwitchSetting(
+            title: "Check for updates on startup".tl,
+            settingKey: "checkUpdateOnStart",
+          ).toSliver(),
+        ],
         ListTile(
-          title: Text("Check for updates".tl),
-          trailing: Button.filled(
-            isLoading: isCheckingUpdate,
-            child: Text("Check".tl),
-            onPressed: () {
-              setState(() {
-                isCheckingUpdate = true;
-              });
-              checkUpdateUi().then((value) {
-                setState(() {
-                  isCheckingUpdate = false;
-                });
-              });
-            },
-          ).fixHeight(32),
-        ).toSliver(),
-        _SwitchSetting(
-          title: "Check for updates on startup".tl,
-          settingKey: "checkUpdateOnStart",
-        ).toSliver(),
-        ListTile(
-          title: const Text("Github"),
+          title: const Text("GitHub · ReVenera"),
           trailing: const Icon(Icons.open_in_new),
           onTap: () {
-            launchUrlString("https://github.com/venera-app/venera");
+            launchUrlString(App.repository);
           },
         ).toSliver(),
         ListTile(
-          title: const Text("Telegram"),
+          title: const Text("GitHub · Venera"),
           trailing: const Icon(Icons.open_in_new),
           onTap: () {
-            launchUrlString("https://t.me/venera_release");
+            launchUrlString("https://github.com/venera-app/venera");
           },
         ).toSliver(),
       ],
@@ -85,15 +99,14 @@ class _AboutSettingsState extends State<AboutSettings> {
 }
 
 Future<bool> checkUpdate() async {
-  var res = await AppDio()
-      .get("https://cdn.jsdelivr.net/gh/venera-app/venera@master/pubspec.yaml");
-  if (res.statusCode == 200) {
-    var data = loadYaml(res.data);
-    if (data["version"] != null) {
-      return _compareVersion(data["version"].split("+")[0], App.version);
-    }
-  }
-  return false;
+  final res = await AppDio().get(
+    'https://api.github.com/repos/gwx90/ReVenera/releases/latest',
+    options: Options(validateStatus: (status) => status == 200 || status == 404),
+  );
+  if (res.statusCode == 404) return false;
+  final tag = res.data['tag_name'] as String;
+  final version = tag.replaceFirst(RegExp(r'^[vV]'), '').split('+').first;
+  return compareSemVer(version, App.version);
 }
 
 Future<void> checkUpdateUi([bool showMessageIfNoUpdate = true, bool delay = false]) async {
@@ -117,7 +130,7 @@ Future<void> checkUpdateUi([bool showMessageIfNoUpdate = true, bool delay = fals
                   onPressed: () {
                     Navigator.pop(context);
                     launchUrlString(
-                        "https://github.com/venera-app/venera/releases");
+                        "${App.repository}/releases");
                   },
                   child: Text("Update".tl),
                 ),
@@ -129,20 +142,8 @@ Future<void> checkUpdateUi([bool showMessageIfNoUpdate = true, bool delay = fals
     }
   } catch (e, s) {
     Log.error("Check Update", e.toString(), s);
-  }
-}
-
-/// return true if version1 > version2
-bool _compareVersion(String version1, String version2) {
-  var v1 = version1.split(".");
-  var v2 = version2.split(".");
-  for (var i = 0; i < v1.length; i++) {
-    if (int.parse(v1[i]) > int.parse(v2[i])) {
-      return true;
-    }
-    if (int.parse(v1[i]) < int.parse(v2[i])) {
-      return false;
+    if (showMessageIfNoUpdate) {
+      App.rootContext.showMessage(message: 'Network error'.tl);
     }
   }
-  return false;
 }

@@ -98,7 +98,7 @@ class _ReaderImagesState extends State<_ReaderImages> {
   Widget build(BuildContext context) {
     if (reader.isLoading) {
       load();
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: ExpressiveLoadingIndicator());
     } else if (error != null) {
       return GestureDetector(
         onTap: () {
@@ -367,16 +367,7 @@ class _GalleryModeState extends State<_GalleryMode>
               color: context.colorScheme.surface,
             ),
             child: Center(
-              child: SizedBox(
-                width: 20.0,
-                height: 20.0,
-                child: CircularProgressIndicator(
-                  backgroundColor: context.colorScheme.surfaceContainerHigh,
-                  value: event == null || event.expectedTotalBytes == null
-                      ? null
-                      : event.cumulativeBytesLoaded / event.expectedTotalBytes!,
-                ),
-              ),
+              child: ImageLoadProgress(event),
             ),
           );
         },
@@ -501,10 +492,6 @@ class _GalleryModeState extends State<_GalleryMode>
 
   @override
   void handleDoubleTap(Offset location) {
-    if (appdata.settings['quickCollectImage'] == 'DoubleTap') {
-      context.readerScaffold.addImageFavorite();
-      return;
-    }
     var controller = photoViewControllers[reader.page]!;
     controller.onDoubleClick?.call();
   }
@@ -931,6 +918,8 @@ class _ContinuousModeState extends State<_ContinuousMode>
       },
       onPointerCancel: (event) {
         fingers--;
+        jumpToPrevChapter = jumpToNextChapter = false;
+        context.readerScaffold.setFloatingButton(0);
         if (fingers <= 1 && disableScroll) {
           setState(() {
             disableScroll = false;
@@ -1073,10 +1062,6 @@ class _ContinuousModeState extends State<_ContinuousMode>
 
   @override
   void handleDoubleTap(Offset location) {
-    if (appdata.settings['quickCollectImage'] == 'DoubleTap') {
-      context.readerScaffold.addImageFavorite();
-      return;
-    }
     double target;
     if (photoViewController.scale !=
         photoViewController.getInitialScale?.call()) {

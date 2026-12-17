@@ -197,6 +197,7 @@ class _LogsPageState extends State<LogsPage> {
 
   @override
   Widget build(BuildContext context) {
+    const levels = ["all", "info", "warning", "error"];
     var logToShow = logLevelToShow == "all"
         ? Log.logs
         : Log.logs.where((log) => log.level.name == logLevelToShow).toList();
@@ -204,63 +205,41 @@ class _LogsPageState extends State<LogsPage> {
       appBar: Appbar(
         title: Text("Logs".tl),
         actions: [
-          IconButton(
-              onPressed: () => setState(() {
-                    final RelativeRect position = RelativeRect.fromLTRB(
-                      MediaQuery.of(context).size.width,
-                      MediaQuery.of(context).padding.top + kToolbarHeight,
-                      0.0,
-                      0.0,
-                    );
-                    showMenu(context: context, position: position, items: [
-                      PopupMenuItem(
-                          child: Text("all"),
-                          onTap: () => setState(() => logLevelToShow = "all")
-                      ),
-                      PopupMenuItem(
-                          child: Text("info"),
-                          onTap: () => setState(() => logLevelToShow = "info")
-                      ),
-                      PopupMenuItem(
-                          child: Text("warning"),
-                          onTap: () => setState(() => logLevelToShow = "warning")
-                      ),
-                      PopupMenuItem(
-                          child: Text("error"),
-                          onTap: () => setState(() => logLevelToShow = "error")
-                      ),
-                    ]);
-              }),
-              icon: const Icon(Icons.filter_list_outlined)
+          ExpressiveMenu(
+            labels: levels,
+            selectedIndex: levels.indexOf(logLevelToShow),
+            onSelected: (index) =>
+                setState(() => logLevelToShow = levels[index]),
+            builder: (expanded, open) => IconButton(
+              tooltip: "${"Logs".tl} · $logLevelToShow",
+              onPressed: open,
+              isSelected: expanded,
+              icon: const Icon(Icons.filter_list_outlined),
+            ),
           ),
-          IconButton(
-              onPressed: () => setState(() {
-                    final RelativeRect position = RelativeRect.fromLTRB(
-                      MediaQuery.of(context).size.width,
-                      MediaQuery.of(context).padding.top + kToolbarHeight,
-                      0.0,
-                      0.0,
-                    );
-                    showMenu(context: context, position: position, items: [
-                      PopupMenuItem(
-                        child: Text("Clear".tl),
-                        onTap: () => setState(() => Log.clear()),
-                      ),
-                      PopupMenuItem(
-                        child: Text("Disable Length Limitation".tl),
-                        onTap: () {
-                          Log.ignoreLimitation = true;
-                          context.showMessage(
-                              message: "Only valid for this run".tl);
-                        },
-                      ),
-                      PopupMenuItem(
-                        child: Text("Export".tl),
-                        onTap: () => saveLog(Log().toString()),
-                      ),
-                    ]);
-                  }),
-              icon: const Icon(Icons.more_horiz))
+          ExpressiveMenu(
+            labels: ["Clear".tl, "Disable Length Limitation".tl, "Export".tl],
+            onSelected: (index) {
+              switch (index) {
+                case 0:
+                  setState(() => Log.clear());
+                case 1:
+                  Log.ignoreLimitation = true;
+                  context.showMessage(message: "Only valid for this run".tl);
+                case 2:
+                  saveLog(Log().toString());
+              }
+            },
+            builder: (expanded, open) => IconButton(
+              tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
+              onPressed: open,
+              icon: AnimatedRotation(
+                turns: expanded ? .25 : 0,
+                duration: const Duration(milliseconds: 180),
+                child: const Icon(Icons.more_horiz),
+              ),
+            ),
+          ),
         ],
       ),
       body: ListView.builder(
@@ -380,6 +359,7 @@ class _WebdavSettingState extends State<_WebdavSetting> {
   }
 
   void onAutoSyncChanged(bool value) {
+    AppHaptics.select();
     setState(() {
       autoSync = value;
       appdata.implicitData['webdavAutoSync'] = value;
@@ -456,7 +436,7 @@ class _WebdavSettingState extends State<_WebdavSetting> {
                                   child: IconButton(
                                     icon: const Icon(Icons.open_in_new),
                                     onPressed: () {
-                                      launchUrlString("https://github.com/venera-app/venera/blob/b08f11f6ac49bd07d34b4fcde233ed07e86efbc9/lib/foundation/appdata.dart#L138");
+                                      launchUrlString("${App.repository}/blob/master/lib/foundation/appdata.dart#L172");
                                     },
                                   ),
                                 ),
@@ -486,8 +466,10 @@ class _WebdavSettingState extends State<_WebdavSetting> {
             RadioGroup<bool>(
               groupValue: upload,
               onChanged: (value) {
+                if (value == null || value == upload) return;
+                AppHaptics.select();
                 setState(() {
-                  upload = value ?? upload;
+                  upload = value;
                 });
               },
               child: Row(

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 import 'package:venera/foundation/app.dart';
+import 'package:venera/foundation/comic_source/catalog.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/utils/data_sync.dart';
 import 'package:venera/utils/init.dart';
@@ -19,6 +20,7 @@ class Appdata with Init {
   bool _isSavingData = false;
 
   Future<void> saveData([bool sync = true]) async {
+    if (App.isFollowWorker) return;
     while (_isSavingData) {
       await Future.delayed(const Duration(milliseconds: 20));
     }
@@ -116,6 +118,7 @@ class Appdata with Init {
   var implicitData = <String, dynamic>{};
 
   void writeImplicitData() async {
+    if (App.isFollowWorker) return;
     while (_isSavingData) {
       await Future.delayed(const Duration(milliseconds: 20));
     }
@@ -144,11 +147,13 @@ class Appdata with Init {
       }
       searchHistory = List.from(json['searchHistory']);
     } catch (e) {
+      // A foreground write may still be in progress. Never repair it here.
+      if (App.isFollowWorker) rethrow;
       Log.error("Appdata", "Failed to load appdata", e);
       Log.info("Appdata", "Resetting appdata");
       file.deleteIgnoreError();
     }
-    if ((settings["deviceId"] as String).isEmpty) {
+    if (!App.isFollowWorker && (settings["deviceId"] as String).isEmpty) {
       settings._data["deviceId"] = const Uuid().v4();
       await saveData(false);
     }
@@ -158,6 +163,7 @@ class Appdata with Init {
         implicitData = jsonDecode(await implicitDataFile.readAsString());
       }
     } catch (e) {
+      if (App.isFollowWorker) rethrow;
       Log.error("Appdata", "Failed to load implicit data", e);
       Log.info("Appdata", "Resetting implicit data");
       var implicitDataFile = File(FilePath.join(dataPath, 'implicitData.json'));
@@ -174,12 +180,17 @@ class Settings with ChangeNotifier {
   final _data = <String, dynamic>{
     'comicDisplayMode': 'detailed', // detailed, brief
     'comicTileScale': 1.00, // 0.75-1.25
-    'color': 'system', // red, pink, purple, green, orange, blue
+    'color': 'system', // System palette (Monet) or a key in themeSeeds.
+    'manualColor': 'purple',
+    'floatingBar': false,
+    'floatingBarSearch': true,
+    'hapticFeedback': true,
     'theme_mode': 'system', // light, dark, system
     'newFavoriteAddTo': 'end', // start, end
     'moveFavoriteAfterRead': 'none', // none, end, start
     'proxy': 'system', // direct, system, proxy string
     'explore_pages': [],
+    'dailyRecommendations': <String, dynamic>{},
     'categories': [],
     'favorites': [],
     'searchSources': null,
@@ -217,7 +228,8 @@ class Settings with ChangeNotifier {
     'customImageProcessing': defaultCustomImageProcessing,
     'sni': true,
     'autoAddLanguageFilter': 'none', // none, chinese, english, japanese
-    'comicSourceListUrl': _defaultSourceListUrl,
+    'comicSourceListUrl': officialCatalog,
+    'customComicSourceListUrl': '',
     'preloadImageCount': 4,
     'followUpdatesFolder': null,
     'initialPage': '0',
@@ -241,6 +253,38 @@ class Settings with ChangeNotifier {
 
   operator [](String key) {
     return _data[key];
+  }
+
+  void selectThemeColor(String color) {
+    final current = _data['color'];
+    if (current == color) return;
+    // Keep the previous manual choice when upgrading from a version which
+    // only saved it upon enabling dynamic color.
+    _data['manualColor'] = color == 'system' ? current : color;
+    this['color'] = color;
+  }
+
+  String get activeCatalog {
+    final url = _data['comicSourceListUrl'];
+    return url is String && url.isNotEmpty ? url : officialCatalog;
+  }
+
+  String? get customCatalog {
+    // Older versions only persisted the last successful catalog.
+    final current = activeCatalog;
+    if (BuiltInCatalog.forUrl(current) == null) return current;
+    final previous = _data['customComicSourceListUrl'];
+    return previous is String && previous.isNotEmpty ? previous : null;
+  }
+
+  void selectCatalog(String address) {
+    final previous = customCatalog;
+    if (BuiltInCatalog.forUrl(address) == null) {
+      _data['customComicSourceListUrl'] = address;
+    } else if (previous != null) {
+      _data['customComicSourceListUrl'] = previous;
+    }
+    this['comicSourceListUrl'] = address;
   }
 
   operator []=(String key, dynamic value) {
@@ -366,6 +410,3 @@ async function processImage(image, cid, eid, page, sourceKey) {
     return futureImage;
 }
 ''';
-
-const _defaultSourceListUrl =
-    "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/index.json";

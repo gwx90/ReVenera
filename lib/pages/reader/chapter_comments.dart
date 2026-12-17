@@ -109,7 +109,7 @@ class _ChapterCommentsPageState extends State<ChapterCommentsPage> {
   Widget buildBody(BuildContext context) {
     if (_loading) {
       firstLoad();
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: ExpressiveLoadingIndicator());
     } else if (_error != null) {
       return NetworkError(
         message: _error!,
@@ -237,7 +237,7 @@ class _ChapterCommentsPageState extends State<ChapterCommentsPage> {
                 child: SizedBox(
                   width: 24,
                   height: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: ExpressiveLoadingIndicator(size: 24),
                 ),
               )
             else
@@ -283,7 +283,7 @@ class _ChapterCommentsPageState extends State<ChapterCommentsPage> {
   }
 }
 
-class _ChapterCommentTile extends StatefulWidget {
+class _ChapterCommentTile extends StatelessWidget {
   const _ChapterCommentTile({
     required this.comment,
     required this.source,
@@ -301,26 +301,13 @@ class _ChapterCommentTile extends StatefulWidget {
   final bool showActions;
 
   @override
-  State<_ChapterCommentTile> createState() => _ChapterCommentTileState();
-}
-
-class _ChapterCommentTileState extends State<_ChapterCommentTile> {
-  @override
-  void initState() {
-    likes = widget.comment.score ?? 0;
-    isLiked = widget.comment.isLiked ?? false;
-    voteStatus = widget.comment.voteStatus;
-    super.initState();
-  }
-
-  @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (widget.showAvatar)
+          if (showAvatar)
             Container(
               width: 36,
               height: 36,
@@ -329,12 +316,12 @@ class _ChapterCommentTileState extends State<_ChapterCommentTile> {
                 borderRadius: BorderRadius.circular(18),
                 color: Theme.of(context).colorScheme.secondaryContainer,
               ),
-              child: widget.comment.avatar == null
+              child: comment.avatar == null
                   ? null
                   : AnimatedImage(
                       image: CachedImageProvider(
-                        widget.comment.avatar!,
-                        sourceKey: widget.source.key,
+                        comment.avatar!,
+                        sourceKey: source.key,
                       ),
                     ),
             ).paddingRight(8),
@@ -342,12 +329,12 @@ class _ChapterCommentTileState extends State<_ChapterCommentTile> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(widget.comment.userName, style: ts.bold),
-                if (widget.comment.time != null)
-                  Text(widget.comment.time!, style: ts.s12),
+                Text(comment.userName, style: ts.bold),
+                if (comment.time != null)
+                  Text(comment.time!, style: ts.s12),
                 const SizedBox(height: 4),
-                _CommentContent(text: widget.comment.content),
-                buildActions(),
+                _CommentContent(text: comment.content),
+                buildActions(context),
               ],
             ),
           ),
@@ -356,217 +343,33 @@ class _ChapterCommentTileState extends State<_ChapterCommentTile> {
     );
   }
 
-  Widget buildActions() {
-    if (!widget.showActions) {
-      return const SizedBox();
+  Widget buildActions(BuildContext context) {
+    if (!showActions || comment.id == null) {
+      return const SizedBox.shrink();
     }
-    if (widget.comment.score == null && widget.comment.replyCount == null) {
-      return const SizedBox();
-    }
-    return SizedBox(
-      height: 36,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          if (widget.comment.score != null &&
-              widget.source.voteCommentFunc != null)
-            buildVote(),
-          if (widget.comment.score != null &&
-              widget.source.likeCommentFunc != null)
-            buildLike(),
-          // Only show reply button if comment has both id and replyCount
-          if (widget.comment.replyCount != null && widget.comment.id != null) 
-            buildReply(),
-        ],
-      ),
-    ).paddingTop(8);
-  }
-
-  Widget buildReply() {
-    return Container(
-      margin: const EdgeInsets.only(left: 8),
-      decoration: BoxDecoration(
-        border: Border.all(
-          color: Theme.of(context).colorScheme.outlineVariant,
-          width: 0.6,
-        ),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () {
-          // Get the parent page's widget to access comicTitle and chapterTitle
-          var parentState = context.findAncestorStateOfType<_ChapterCommentsPageState>();
-          showSideBar(
-            context,
-            ChapterCommentsPage(
-              comicId: widget.comicId,
-              epId: widget.epId,
-              source: widget.source,
-              comicTitle: parentState?.widget.comicTitle ?? '',
-              chapterTitle: parentState?.widget.chapterTitle ?? '',
-              replyComment: widget.comment,
-            ),
-            showBarrier: false,
-          );
-        },
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.insert_comment_outlined, size: 16),
-            const SizedBox(width: 8),
-            Text(widget.comment.replyCount.toString()),
-          ],
-        ).padding(const EdgeInsets.symmetric(horizontal: 12, vertical: 4)),
-      ),
-    );
-  }
-
-  bool isLiking = false;
-  bool isLiked = false;
-  var likes = 0;
-
-  Widget buildLike() {
-    return Container(
-      margin: const EdgeInsets.only(left: 8),
-      decoration: BoxDecoration(
-        border: Border.all(
-          color: Theme.of(context).colorScheme.outlineVariant,
-          width: 0.6,
-        ),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () async {
-          if (isLiking) return;
-          setState(() {
-            isLiking = true;
-          });
-          var res = await widget.source.likeCommentFunc!(
-            widget.comicId,
-            widget.epId,
-            widget.comment.id!,
-            !isLiked,
-          );
-          if (res.success) {
-            isLiked = !isLiked;
-            likes += isLiked ? 1 : -1;
-          } else {
-            context.showMessage(message: res.errorMessage ?? "Error");
-          }
-          setState(() {
-            isLiking = false;
-          });
-        },
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (isLiking)
-              const SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(),
-              )
-            else if (isLiked)
-              Icon(
-                Icons.favorite,
-                size: 16,
-                color: context.useTextColor(Colors.red),
-              )
-            else
-              const Icon(Icons.favorite_border, size: 16),
-            const SizedBox(width: 8),
-            Text(likes.toString()),
-          ],
-        ).padding(const EdgeInsets.symmetric(horizontal: 12, vertical: 4)),
-      ),
-    );
-  }
-
-  int? voteStatus;
-  bool isVotingUp = false;
-  bool isVotingDown = false;
-
-  void vote(bool isUp) async {
-    if (isVotingUp || isVotingDown) return;
-    setState(() {
-      if (isUp) {
-        isVotingUp = true;
-      } else {
-        isVotingDown = true;
-      }
-    });
-    var isCancel = (isUp && voteStatus == 1) || (!isUp && voteStatus == -1);
-    var res = await widget.source.voteCommentFunc!(
-      widget.comicId,
-      widget.epId,
-      widget.comment.id!,
-      isUp,
-      isCancel,
-    );
-    if (res.success) {
-      if (isCancel) {
-        voteStatus = 0;
-      } else {
-        if (isUp) {
-          voteStatus = 1;
-        } else {
-          voteStatus = -1;
-        }
-      }
-      widget.comment.voteStatus = voteStatus;
-      widget.comment.score = res.data ?? widget.comment.score;
-    } else {
-      context.showMessage(message: res.errorMessage ?? "Error");
-    }
-    setState(() {
-      isVotingUp = false;
-      isVotingDown = false;
-    });
-  }
-
-  Widget buildVote() {
-    var upColor = context.colorScheme.outline;
-    if (voteStatus == 1) {
-      upColor = context.useTextColor(Colors.red);
-    }
-    var downColor = context.colorScheme.outline;
-    if (voteStatus == -1) {
-      downColor = context.useTextColor(Colors.blue);
-    }
-
-    return Container(
-      margin: const EdgeInsets.only(left: 8),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: Theme.of(context).colorScheme.outlineVariant,
-          width: 0.6,
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Button.icon(
-            isLoading: isVotingUp,
-            icon: const Icon(Icons.arrow_upward),
-            size: 18,
-            color: upColor,
-            onPressed: () => vote(true),
+    return CommentActions(
+      key: ObjectKey(comment),
+      comment: comment,
+      source: source,
+      comicId: comicId,
+      subId: epId,
+      onReply: () {
+        // Get the parent page's widget to access comicTitle and chapterTitle
+        var parentState = context
+            .findAncestorStateOfType<_ChapterCommentsPageState>();
+        showSideBar(
+          context,
+          ChapterCommentsPage(
+            comicId: comicId,
+            epId: epId,
+            source: source,
+            comicTitle: parentState?.widget.comicTitle ?? '',
+            chapterTitle: parentState?.widget.chapterTitle ?? '',
+            replyComment: comment,
           ),
-          const SizedBox(width: 4),
-          Text(widget.comment.score.toString()),
-          const SizedBox(width: 4),
-          Button.icon(
-            isLoading: isVotingDown,
-            icon: const Icon(Icons.arrow_downward),
-            size: 18,
-            color: downColor,
-            onPressed: () => vote(false),
-          ),
-        ],
-      ),
+          showBarrier: false,
+        );
+      },
     );
   }
 }
@@ -731,7 +534,7 @@ class _EmbeddedChapterCommentsPageState
   Widget _buildBody() {
     if (_loading) {
       firstLoad();
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: ExpressiveLoadingIndicator());
     } else if (_error != null) {
       return NetworkError(
         message: _error!,
@@ -828,7 +631,7 @@ class _EmbeddedChapterCommentsPageState
                 child: SizedBox(
                   width: 24,
                   height: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: ExpressiveLoadingIndicator(size: 24),
                 ),
               )
             else

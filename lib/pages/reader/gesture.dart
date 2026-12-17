@@ -9,7 +9,8 @@ class _ReaderGestureDetector extends StatefulWidget {
   State<_ReaderGestureDetector> createState() => _ReaderGestureDetectorState();
 }
 
-class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDetector> {
+class _ReaderGestureDetectorState
+    extends AutomaticGlobalState<_ReaderGestureDetector> {
   late TapGestureRecognizer _tapGestureRecognizer;
 
   static const _kDoubleTapMaxTime = Duration(milliseconds: 200);
@@ -19,8 +20,6 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
   static const _kDoubleTapMaxDistanceSquared = 20.0 * 20.0;
 
   static const _kTapToTurnPagePercent = 0.3;
-
-  final _dragListeners = <_DragListener>[];
 
   int fingers = 0;
 
@@ -57,6 +56,7 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
           _previousEvent = null;
           return;
         }
+        if (fingers == 0) _longPressInProgress = false;
         fingers++;
         if (ignoreNextTag) {
           ignoreNextTag = false;
@@ -65,23 +65,16 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
         _lastTapPointer = event.pointer;
         _lastTapMoveDistance = Offset.zero;
         _tapGestureRecognizer.addPointer(event);
-        if (_dragInProgress) {
-          for (var dragListener in _dragListeners) {
-            dragListener.onStart?.call(event.position);
-          }
-          _dragInProgress = false;
+        if (fingers > 1) {
+          _lastTapPointer = null;
+          _previousEvent = null;
+          return;
         }
         Future.delayed(_kLongPressMinTime, () {
-          if (_lastTapPointer == event.pointer && fingers == 1) {
+          if (mounted && _lastTapPointer == event.pointer && fingers == 1) {
             if (_lastTapMoveDistance!.distanceSquared < 20.0 * 20.0) {
               onLongPressedDown(event.position);
               _longPressInProgress = true;
-            } else {
-              _dragInProgress = true;
-              for (var dragListener in _dragListeners) {
-                dragListener.onStart?.call(event.position);
-                dragListener.onMove?.call(_lastTapMoveDistance!);
-              }
             }
           }
         });
@@ -90,40 +83,9 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
         if (event.pointer == _lastTapPointer) {
           _lastTapMoveDistance = event.delta + _lastTapMoveDistance!;
         }
-        if (_dragInProgress) {
-          for (var dragListener in _dragListeners) {
-            dragListener.onMove?.call(event.delta);
-          }
-        }
       },
-      onPointerUp: (event) {
-        fingers--;
-        if (_longPressInProgress) {
-          onLongPressedUp(event.position);
-        }
-        if (_dragInProgress) {
-          for (var dragListener in _dragListeners) {
-            dragListener.onEnd?.call();
-          }
-          _dragInProgress = false;
-        }
-        _lastTapPointer = null;
-        _lastTapMoveDistance = null;
-      },
-      onPointerCancel: (event) {
-        fingers--;
-        if (_longPressInProgress) {
-          onLongPressedUp(event.position);
-        }
-        if (_dragInProgress) {
-          for (var dragListener in _dragListeners) {
-            dragListener.onEnd?.call();
-          }
-          _dragInProgress = false;
-        }
-        _lastTapPointer = null;
-        _lastTapMoveDistance = null;
-      },
+      onPointerUp: (event) => _finishPointer(event, cancelled: false),
+      onPointerCancel: (event) => _finishPointer(event, cancelled: true),
       onPointerSignal: (event) {
         if (event is PointerScrollEvent) {
           onMouseWheel(event.scrollDelta.dy > 0);
@@ -139,11 +101,13 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
     }
     if (context.reader.mode.key.startsWith('gallery')) {
       if (forward) {
-        if (!context.reader.toNextPage() && !context.reader.isLastChapterOfGroup) {
+        if (!context.reader.toNextPage() &&
+            !context.reader.isLastChapterOfGroup) {
           context.reader.toNextChapter();
         }
       } else {
-        if (!context.reader.toPrevPage() && !context.reader.isFirstChapterOfGroup) {
+        if (!context.reader.toPrevPage() &&
+            !context.reader.isFirstChapterOfGroup) {
           context.reader.toPrevChapter(toLastPage: true);
         }
       }
@@ -158,10 +122,43 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
 
   bool _longPressInProgress = false;
 
-  bool _dragInProgress = false;
+  String get _quickCollect => appdata.settings.getReaderSetting(
+    reader.cid,
+    reader.type.sourceKey,
+    'quickCollectImage',
+  );
 
-  bool get _enableDoubleTapToZoom =>
-      appdata.settings.getReaderSetting(reader.cid, reader.type.sourceKey, 'enableDoubleTapToZoom');
+  void _finishPointer(PointerEvent event, {required bool cancelled}) {
+    if (fingers > 0) fingers--;
+    final delta = _lastTapMoveDistance ?? Offset.zero;
+    final single = _lastTapPointer == event.pointer && fingers == 0;
+    _lastTapPointer = null;
+    _lastTapMoveDistance = null;
+    if (_longPressInProgress) {
+      onLongPressedUp(event.position);
+    }
+    if (cancelled) {
+      _previousEvent = null;
+      _longPressInProgress = false;
+      return;
+    }
+    if (single &&
+        !_longPressInProgress &&
+        !reader.isLoading &&
+        !reader.isOnChapterCommentsPage &&
+        _quickCollect == 'Swipe' &&
+        reader.mode.isCollectionSwipe(delta)) {
+      _previousEvent = null;
+      context.readerScaffold.addImageFavorite();
+    }
+  }
+
+  @override
+  void dispose() {
+    _previousEvent = null;
+    _tapGestureRecognizer.dispose();
+    super.dispose();
+  }
 
   void onTapUp(TapUpDetails event) {
     if (event.globalPosition == Offset.zero &&
@@ -174,7 +171,11 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
       return;
     }
     final location = event.globalPosition;
-    if (!_enableDoubleTapToZoom) {
+    final action = ReaderDoubleTapAction.resolve(
+      reader.cid,
+      reader.type.sourceKey,
+    );
+    if (action == ReaderDoubleTapAction.none) {
       onTap(location);
       return;
     }
@@ -182,7 +183,13 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
     if (previousLocation != null) {
       if ((location - previousLocation).distanceSquared <
           _kDoubleTapMaxDistanceSquared) {
-        onDoubleTap(location);
+        if (!reader.isOnChapterCommentsPage && !reader.isLoading) {
+          if (action == ReaderDoubleTapAction.collect) {
+            context.readerScaffold.addImageFavorite();
+          } else {
+            reader._imageViewController?.handleDoubleTap(location);
+          }
+        }
         _previousEvent = null;
         return;
       } else {
@@ -191,7 +198,7 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
     }
     _previousEvent = event;
     Future.delayed(_kDoubleTapMaxTime, () {
-      if (_previousEvent == event) {
+      if (mounted && _previousEvent == event) {
         onTap(location);
         _previousEvent = null;
       }
@@ -199,7 +206,7 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
   }
 
   void onTap(Offset location) {
-    if (reader._imageViewController!.handleOnTap(location)) {
+    if (reader._imageViewController?.handleOnTap(location) == true) {
       return;
     } else if (context.readerScaffold.isOpen) {
       context.readerScaffold.openOrClose();
@@ -209,7 +216,10 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
         return;
       }
       if (appdata.settings.getReaderSetting(
-          reader.cid, reader.type.sourceKey, 'enableTapToTurnPages')) {
+        reader.cid,
+        reader.type.sourceKey,
+        'enableTapToTurnPages',
+      )) {
         bool isLeft = false, isRight = false, isTop = false, isBottom = false;
         final width = context.width;
         final height = context.height;
@@ -229,7 +239,10 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
         var prev = () => context.reader.toPrevPage();
         var next = () => context.reader.toNextPage();
         if (appdata.settings.getReaderSetting(
-            reader.cid, reader.type.sourceKey, 'reverseTapToTurnPages')) {
+          reader.cid,
+          reader.type.sourceKey,
+          'reverseTapToTurnPages',
+        )) {
           prev = () => context.reader.toNextPage();
           next = () => context.reader.toPrevPage();
         }
@@ -270,57 +283,49 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
     }
   }
 
-  void onDoubleTap(Offset location) {
-    context.reader._imageViewController?.handleDoubleTap(location);
-  }
-
   void onSecondaryTapUp(Offset location) {
-    showMenuX(
-      context,
-      location,
-      [
+    showMenuX(context, location, [
+      MenuEntry(
+        icon: Icons.settings,
+        text: "Settings".tl,
+        onClick: () {
+          context.readerScaffold.openSetting();
+        },
+      ),
+      MenuEntry(
+        icon: Icons.menu,
+        text: "Chapters".tl,
+        onClick: () {
+          context.readerScaffold.openChapterDrawer();
+        },
+      ),
+      MenuEntry(
+        icon: Icons.fullscreen,
+        text: "Fullscreen".tl,
+        onClick: () {
+          context.reader.fullscreen();
+        },
+      ),
+      MenuEntry(
+        icon: Icons.exit_to_app,
+        text: "Exit".tl,
+        onClick: () {
+          context.pop();
+        },
+      ),
+      if (App.isDesktop && !reader.isLoading)
         MenuEntry(
-          icon: Icons.settings,
-          text: "Settings".tl,
-          onClick: () {
-            context.readerScaffold.openSetting();
-          },
+          icon: Icons.copy,
+          text: "Copy Image".tl,
+          onClick: () => copyImage(location),
         ),
+      if (!reader.isLoading)
         MenuEntry(
-          icon: Icons.menu,
-          text: "Chapters".tl,
-          onClick: () {
-            context.readerScaffold.openChapterDrawer();
-          },
+          icon: Icons.download_outlined,
+          text: "Save Image".tl,
+          onClick: () => saveImage(location),
         ),
-        MenuEntry(
-          icon: Icons.fullscreen,
-          text: "Fullscreen".tl,
-          onClick: () {
-            context.reader.fullscreen();
-          },
-        ),
-        MenuEntry(
-          icon: Icons.exit_to_app,
-          text: "Exit".tl,
-          onClick: () {
-            context.pop();
-          },
-        ),
-        if (App.isDesktop && !reader.isLoading)
-          MenuEntry(
-            icon: Icons.copy,
-            text: "Copy Image".tl,
-            onClick: () => copyImage(location),
-          ),
-        if (!reader.isLoading)
-          MenuEntry(
-            icon: Icons.download_outlined,
-            text: "Save Image".tl,
-            onClick: () => saveImage(location),
-          ),
-      ],
-    );
+    ]);
   }
 
   void onLongPressedUp(Offset location) {
@@ -329,14 +334,6 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
 
   void onLongPressedDown(Offset location) {
     context.reader._imageViewController?.handleLongPressDown(location);
-  }
-
-  void addDragListener(_DragListener listener) {
-    _dragListeners.add(listener);
-  }
-
-  void removeDragListener(_DragListener listener) {
-    _dragListeners.remove(listener);
   }
 
   @override
@@ -364,10 +361,31 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
   }
 }
 
-class _DragListener {
-  void Function(Offset point)? onStart;
-  void Function(Offset offset)? onMove;
-  void Function()? onEnd;
+extension ReaderSwipeDirection on ReaderMode {
+  bool isCollectionSwipe(Offset delta) {
+    final vertical =
+        this == ReaderMode.galleryTopToBottom ||
+        this == ReaderMode.continuousTopToBottom;
+    final across = vertical ? delta.dx.abs() : delta.dy.abs();
+    final along = vertical ? delta.dy.abs() : delta.dx.abs();
+    return across > 150 && across > along;
+  }
+}
 
-  _DragListener({this.onMove, this.onEnd});
+enum ReaderDoubleTapAction {
+  none,
+  zoom,
+  collect;
+
+  static ReaderDoubleTapAction resolve(String cid, String sourceKey) {
+    final settings = appdata.settings;
+    if (settings.getReaderSetting(cid, sourceKey, 'quickCollectImage') ==
+        'DoubleTap') {
+      return collect;
+    }
+    return settings.getReaderSetting(cid, sourceKey, 'enableDoubleTapToZoom') ==
+            true
+        ? zoom
+        : none;
+  }
 }

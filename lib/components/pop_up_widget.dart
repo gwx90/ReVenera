@@ -1,5 +1,28 @@
 part of 'components.dart';
 
+/// Shared pop-in for dialogs and full-height compact-screen sheets.
+Widget expressiveEntrance(
+  BuildContext context,
+  Animation<double> animation,
+  Widget child, {
+  bool sheet = false,
+}) {
+  if (MediaQuery.disableAnimationsOf(context)) return child;
+  final travel = animation.drive(CurveTween(curve: Curves.easeOutCubic));
+  final scale = animation.drive(
+    Tween(begin: sheet ? .98 : .90, end: 1.0).chain(
+      CurveTween(curve: sheet ? Curves.easeOutCubic : Curves.easeOutBack),
+    ),
+  );
+  return FadeTransition(
+    opacity: animation.drive(CurveTween(curve: const Interval(0, .72, curve: Curves.easeOut))),
+    child: SlideTransition(
+      position: travel.drive(Tween(begin: Offset(0, sheet ? .14 : .04), end: Offset.zero)),
+      child: ScaleTransition(scale: scale, child: child),
+    ),
+  );
+}
+
 class PopUpWidget<T> extends PopupRoute<T> {
   PopUpWidget(this.widget);
 
@@ -22,15 +45,8 @@ class PopUpWidget<T> extends PopupRoute<T> {
     Widget body = PopupIndicatorWidget(
       child: Container(
         decoration: showPopUp
-            ? BoxDecoration(
-                borderRadius: BorderRadius.all(Radius.circular(12)),
-                boxShadow: context.brightness == ui.Brightness.dark ? [
-                  BoxShadow(
-                    color: Colors.white.withAlpha(50),
-                    blurRadius: 10,
-                    offset: Offset(0, 2),
-                  ),
-                ] : null,
+            ? const BoxDecoration(
+                borderRadius: BorderRadius.all(Radius.circular(28)),
               )
             : null,
         clipBehavior: showPopUp ? Clip.antiAlias : Clip.none,
@@ -72,11 +88,8 @@ class PopUpWidget<T> extends PopupRoute<T> {
   @override
   Widget buildTransitions(BuildContext context, Animation<double> animation,
       Animation<double> secondaryAnimation, Widget child) {
-    return FadeTransition(
-      opacity: animation.drive(
-        Tween(begin: 0.0, end: 1.0).chain(CurveTween(curve: Curves.ease)),
-      ),
-      child: child,
+    return expressiveEntrance(
+      context, animation, child, sheet: MediaQuery.sizeOf(context).width <= 500,
     );
   }
 }
@@ -134,7 +147,7 @@ class _PopUpWidgetScaffoldState extends State<PopUpWidgetScaffold> {
                 Tooltip(
                   message: "Back".tl,
                   child: IconButton(
-                    icon: const Icon(Icons.arrow_back_sharp),
+                    icon: const Icon(Icons.arrow_back_rounded),
                     onPressed: () =>
                         context.canPop() ? context.pop() : App.pop(),
                   ),
@@ -142,12 +155,14 @@ class _PopUpWidgetScaffoldState extends State<PopUpWidgetScaffold> {
                 const SizedBox(
                   width: 16,
                 ),
-                Text(
-                  widget.title,
-                  style: const TextStyle(
-                      fontSize: 22, fontWeight: FontWeight.w500),
+                Expanded(
+                  child: Text(
+                    widget.title,
+                    style: Theme.of(context).textTheme.titleLarge,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-                const Spacer(),
                 if (widget.tailing != null) ...widget.tailing!,
                 const SizedBox(width: 8),
               ],

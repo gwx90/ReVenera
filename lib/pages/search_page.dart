@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:sliver_tools/sliver_tools.dart';
 import 'package:venera/components/components.dart';
@@ -20,7 +20,9 @@ import 'comic_details_page/comic_page.dart';
 import 'comic_source_page.dart';
 
 class SearchPage extends StatefulWidget {
-  const SearchPage({super.key});
+  const SearchPage({super.key, this.floating = false});
+
+  final bool floating;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -46,24 +48,19 @@ class _SearchPageState extends State<SearchPage> {
     setState(() {});
   }
 
-  void search([String? text]) {
-    if (aggregatedSearch) {
-      context
-          .to(
-            () => AggregatedSearchPage(keyword: text ?? controller.text)
-          )
-          .then((_) => update());
-    } else {
-      context
-          .to(
-            () => SearchResultPage(
-              text: text ?? controller.text,
+  Future<void> search([String? text]) async {
+    final query = text ?? controller.text;
+    await FloatingSearchResults.open(
+      context,
+      aggregatedSearch
+          ? AggregatedSearchPage(keyword: query)
+          : SearchResultPage(
+              text: query,
               sourceKey: searchTarget,
               options: options,
-            )
-          )
-          .then((_) => update());
-    }
+            ),
+    );
+    if (mounted) update();
   }
 
   var suggestions = <Pair<String, TranslationType>>[];
@@ -159,6 +156,9 @@ class _SearchPageState extends State<SearchPage> {
     controller = SearchBarController(
       onSearch: search,
     );
+    if (widget.floating && searchSources.isNotEmpty) {
+      focusNode.requestFocus();
+    }
     appdata.settings.addListener(updateSearchSourcesIfNeeded);
     super.initState();
   }
@@ -175,7 +175,7 @@ class _SearchPageState extends State<SearchPage> {
         .where((e) => e.searchPageData != null)
         .map((e) => e.key)
         .toList();
-    var settings = appdata.settings['searchSources'] as List;
+    final settings = appdata.settings['searchSources'] as List? ?? all;
     var sources = <String>[];
     for (var source in settings) {
       if (all.contains(source)) {
@@ -217,16 +217,15 @@ class _SearchPageState extends State<SearchPage> {
     return NetworkError(
       message: msg,
       retry: onTap,
-      withAppbar: true,
+      withAppbar: !widget.floating,
       buttonText: "Manage".tl,
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (searchSources.isEmpty) {
-      return buildEmpty();
-    }
+    if (widget.floating) return buildFloatingSearch(context);
+    if (searchSources.isEmpty) return buildEmpty();
     return Scaffold(
       body: SmoothCustomScrollView(
         slivers: buildSlivers().toList(),
@@ -234,14 +233,64 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
-  Iterable<Widget> buildSlivers() sync* {
-    yield SliverSearchBar(
-      controller: controller,
-      onChanged: (s) {
-        findSuggestions();
-      },
-      focusNode: focusNode,
+  Widget buildFloatingSearch(BuildContext context) {
+    final progress = ModalRoute.of(context)!.animation!;
+    Animation<double> fade(double start, double end) => progress.drive(
+      CurveTween(curve: Interval(start, end, curve: Curves.easeInOut)),
     );
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Fade out the current page before showing the sources and history.
+          FadeTransition(
+            opacity: fade(0, .45),
+            child: Material(
+              color: context.colorScheme.surface,
+              child: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.only(
+                    bottom: FloatingNavigation.height +
+                        2 * FloatingNavigation.margin,
+                  ),
+                  child: FadeTransition(
+                    opacity: fade(.35, .95),
+                    child: searchSources.isEmpty
+                        ? buildEmpty()
+                        : SmoothCustomScrollView(slivers: buildSlivers().toList()),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: 0,
+            left: 0,
+            right: 0,
+            child: NaviPane.of(context).floatingBar(
+              input: FloatingSearchField(
+                controller: controller,
+                focusNode: focusNode,
+                enabled: searchSources.isNotEmpty,
+                onChanged: findSuggestions,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Iterable<Widget> buildSlivers() sync* {
+    if (!widget.floating) {
+      yield SliverSearchBar(
+        controller: controller,
+        onChanged: (_) => findSuggestions(),
+        focusNode: focusNode,
+      );
+    }
     if (suggestions.isNotEmpty) {
       yield buildSuggestions(context);
     } else {
@@ -295,6 +344,7 @@ class _SearchPageState extends State<SearchPage> {
               leading: Checkbox(
                 value: aggregatedSearch,
                 onChanged: (value) {
+                  AppHaptics.select();
                   setState(() {
                     aggregatedSearch = value ?? false;
                   });
@@ -393,8 +443,6 @@ class _SearchPageState extends State<SearchPage> {
       focusNode.requestFocus();
     }
 
-    bool showMethod = MediaQuery.of(context).size.width < 600;
-    bool showTranslation = App.locale.languageCode == "zh";
     Widget buildItem(Pair<String, TranslationType> value) {
       if (value.left == "**URL**") {
         return ListTile(
@@ -441,34 +489,8 @@ class _SearchPageState extends State<SearchPage> {
         );
       }
 
-      var subTitle = TagsTranslation.translationTagWithNamespace(
-          value.left, value.right.name);
-      return ListTile(
-        title: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Expanded(
-              child: Text(value.left),
-            ),
-            if (!showMethod)
-              const SizedBox(
-                width: 12,
-              ),
-            if (!showMethod && showTranslation)
-              Text(
-                subTitle,
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Theme.of(context).colorScheme.outline,
-                ),
-              )
-          ],
-        ),
-        subtitle: (showMethod && showTranslation) ? Text(subTitle) : null,
-        trailing: Text(
-          value.right.name,
-          style: const TextStyle(fontSize: 13),
-        ),
+      return SearchTagSuggestion(
+        value: value,
         onTap: () => onSelected(value.left, value.right),
       );
     }
@@ -702,5 +724,56 @@ class _SearchHistoryState extends State<_SearchHistory> {
         ),
       ).paddingBottom(8).paddingHorizontal(4);
     });
+  }
+}
+
+class SearchTagSuggestion extends StatelessWidget {
+  const SearchTagSuggestion({
+    super.key,
+    required this.value,
+    required this.onTap,
+  });
+
+  final Pair<String, TranslationType> value;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final translation = App.locale.languageCode == 'zh'
+        ? TagsTranslation.translationTagWithNamespace(
+            value.left,
+            value.right.name,
+          )
+        : null;
+    final theme = Theme.of(context);
+    return ListTile(
+      onTap: onTap,
+      title: LayoutBuilder(
+        builder: (context, box) {
+          final tag = Text(value.left);
+          if (translation == null) return tag;
+          final translated = Text(
+            translation,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          );
+          if (box.maxWidth < MediaQuery.textScalerOf(context).scale(400)) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [tag, translated],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: tag),
+              const SizedBox(width: 12),
+              Flexible(child: translated),
+            ],
+          );
+        },
+      ),
+      trailing: Text(value.right.name, style: theme.textTheme.labelMedium),
+    );
   }
 }

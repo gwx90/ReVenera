@@ -8,6 +8,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:venera/foundation/app.dart';
+import 'package:venera/foundation/comic_source/catalog.dart';
 import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/history.dart';
 import 'package:venera/foundation/res.dart';
@@ -55,7 +56,7 @@ class ComicSourceManager with ChangeNotifier, Init {
     await JsEngine().ensureInit();
     final path = "${App.dataPath}/comic_source";
     if (!(await Directory(path).exists())) {
-      Directory(path).create();
+      await Directory(path).create();
       return;
     }
     await for (var entity in Directory(path).list()) {
@@ -77,6 +78,7 @@ class ComicSourceManager with ChangeNotifier, Init {
     _sources.clear();
     JsEngine().runCode("ComicSource.sources = {};");
     await doInit();
+    updateAvailableUpdates(availableUpdates.values);
     notifyListeners();
   }
 
@@ -87,20 +89,73 @@ class ComicSourceManager with ChangeNotifier, Init {
 
   void remove(String key) {
     _sources.removeWhere((element) => element.key == key);
+    _clearUpdate(key);
     notifyListeners();
   }
 
   bool get isEmpty => _sources.isEmpty;
 
-  /// Key is the source key, value is the version.
-  final _availableUpdates = <String, String>{};
+  // Catalog checks update badges without signaling a WebDAV data change.
+  final _updates = ValueNotifier<Map<String, SourceEntry>>(const {});
+  late final Listenable changes = Listenable.merge([this, _updates]);
 
-  void updateAvailableUpdates(Map<String, String> updates) {
-    _availableUpdates.addAll(updates);
-    notifyListeners();
+  Map<String, SourceEntry> get availableUpdates => _updates.value;
+
+  void _clearUpdate(String key) {
+    if (!availableUpdates.containsKey(key)) return;
+    _updates.value = Map.unmodifiable({...availableUpdates}..remove(key));
   }
 
-  Map<String, String> get availableUpdates => Map.from(_availableUpdates);
+  void updateAvailableUpdates(Iterable<SourceEntry> entries) {
+    final updates = <String, SourceEntry>{};
+    for (final entry in entries) {
+      final installed = find(entry.key);
+      if (installed != null && compareSemVer(entry.version, installed.version)) {
+        updates[entry.key] = entry;
+      }
+    }
+    _updates.value = Map.unmodifiable(updates);
+  }
+
+  bool _replacing = false;
+
+  Future<void> replace(ComicSource previous, String js, SourceEntry? entry) async {
+    if (_replacing || !_sources.contains(previous)) {
+      throw StateError('Source changed during download');
+    }
+    final path = previous.filePath;
+    final staged = File('$path.tmp');
+    _replacing = true;
+    try {
+      await staged.writeAsString(js, flush: true);
+      // The parser registers a live JS instance. Keep the previous instance
+      // reachable so failures preserve its session and other sources' state.
+      final key = jsonEncode(previous.key);
+      final restore = JsEngine().runCode('''
+        ((old) => () => { ComicSource.sources[$key] = old; })
+          (ComicSource.sources[$key])
+      ''') as JSInvokable;
+      try {
+        final replacement = await ComicSourceParser().parse(
+          js, path, replacing: previous, entry: entry,
+        );
+        final index = _sources.indexOf(previous);
+        if (index < 0) throw StateError('Source changed during update');
+        staged.renameSync(path);
+        _sources[index] = replacement;
+        _clearUpdate(previous.key);
+      } catch (_) {
+        if (identical(find(previous.key), previous)) restore([]);
+        rethrow;
+      } finally {
+        restore.free();
+      }
+    } finally {
+      await staged.deleteIgnoreError();
+      _replacing = false;
+    }
+    notifyListeners();
+  }
 
   void notifyStateChange() {
     notifyListeners();
@@ -214,7 +269,8 @@ class ComicSource {
   bool _haveWaitingTask = false;
 
   Future<void> saveData() async {
-    if (_haveWaitingTask) return;
+    // Keep worker session changes in memory, without replacing UI data or syncing.
+    if (App.isFollowWorker || _haveWaitingTask) return;
     while (_isSaving) {
       _haveWaitingTask = true;
       await Future.delayed(const Duration(milliseconds: 20));

@@ -2,14 +2,18 @@ part of 'comic_source.dart';
 
 /// return true if ver1 > ver2
 bool compareSemVer(String ver1, String ver2) {
+  if (!sourceVersionPattern.hasMatch(ver1) || !sourceVersionPattern.hasMatch(ver2)) {
+    return false;
+  }
   ver1 = ver1.replaceFirst("-", ".");
   ver2 = ver2.replaceFirst("-", ".");
   List<String> v1 = ver1.split('.');
   List<String> v2 = ver2.split('.');
 
   for (int i = 0; i < 3; i++) {
-    int num1 = int.parse(v1[i]);
-    int num2 = int.parse(v2[i]);
+    final num1 = int.tryParse(v1[i]);
+    final num2 = int.tryParse(v2[i]);
+    if (num1 == null || num2 == null) return false;
 
     if (num1 > num2) {
       return true;
@@ -56,8 +60,8 @@ class ComicSourceParser {
 
   String? _name;
 
-  Future<ComicSource> createAndParse(String js, String fileName) async {
-    if (!fileName.endsWith("js")) {
+  Future<ComicSource> createAndParse(String js, String fileName, {SourceEntry? entry}) async {
+    if (!fileName.endsWith(".js")) {
       fileName = "$fileName.js";
     }
     var file = File(FilePath.join(App.dataPath, "comic_source", fileName));
@@ -76,14 +80,19 @@ class ComicSourceParser {
     }
     await file.writeAsString(js);
     try {
-      return await parse(js, file.path);
+      return await parse(js, file.path, entry: entry);
     } catch (e) {
       await file.delete();
       rethrow;
     }
   }
 
-  Future<ComicSource> parse(String js, String filePath) async {
+  Future<ComicSource> parse(
+    String js,
+    String filePath, {
+    ComicSource? replacing,
+    SourceEntry? entry,
+  }) async {
     js = js.replaceAll("\r\n", "\n");
     var line1 = js
         .split('\n')
@@ -119,17 +128,27 @@ class ComicSourceParser {
         );
       }
     }
+    if ((replacing != null && replacing.key != key) ||
+        (entry != null && entry.key != key)) {
+      throw ComicSourceParseException('Unexpected source key: $key');
+    }
+    if (entry != null || replacing != null) {
+      if (version is! String || !sourceVersionPattern.hasMatch(version) ||
+          (entry != null && compareSemVer(entry.version, version)) ||
+          (replacing != null && compareSemVer(replacing.version, version))) {
+        throw ComicSourceParseException('Unexpected source version: $version');
+      }
+    }
     for (var source in ComicSource.all()) {
-      if (source.key == key) {
+      if (source != replacing && source.key == key) {
         throw ComicSourceParseException("key($key) already exists");
       }
     }
     _key = key;
     _checkKeyValidation();
 
-    JsEngine().runCode("""
-      ComicSource.sources.$_key = this['temp'];
-    """);
+    // Returning the whole source to Dart would retain every JS callback.
+    JsEngine().runCode("void (ComicSource.sources.$_key = this['temp']);");
 
     var source = ComicSource(
       _name!,
@@ -161,7 +180,7 @@ class ComicSourceParser {
       _parseClickTagEvent(),
       _parseTagSuggestionSelectFunc(),
       _parseLinkHandler(),
-      _getValue("search.enableTagsSuggestions") ?? false,
+      _getValue("search?.enableTagsSuggestions") ?? false,
       _getValue("comic.enableTagsTranslate") ?? false,
       _parseStarRatingFunc(),
       _parseArchiveDownloader(),
@@ -171,7 +190,9 @@ class ComicSourceParser {
 
     if (_checkExists("init")) {
       Future.delayed(const Duration(milliseconds: 50), () {
-        JsEngine().runCode("ComicSource.sources.$_key.init()");
+        if (ComicSource.find(key) == source) {
+          JsEngine().runCode("ComicSource.sources.$_key.init()");
+        }
       });
     }
 
@@ -213,6 +234,7 @@ class ComicSourceParser {
           var source = ComicSource.find(_key!)!;
           source.data["account"] = <String>[account, pwd];
           source.saveData();
+          ComicSourceManager().notifyStateChange();
           return const Res(true);
         } catch (e, s) {
           Log.error("Network", "$e\n$s");
@@ -1223,7 +1245,7 @@ class ComicSourceParser {
   }
 
   TagSuggestionSelectFunc? _parseTagSuggestionSelectFunc() {
-    if (!_checkExists("search.onTagSuggestionSelected")) {
+    if (!_checkExists("search?.onTagSuggestionSelected")) {
       return null;
     }
     return (namespace, tag) {

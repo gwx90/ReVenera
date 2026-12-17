@@ -1,7 +1,7 @@
 import 'dart:async' show Future, StreamController;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/comic_type.dart';
@@ -64,9 +64,13 @@ class ImageFavoritesProvider
     return image;
   }
 
+  File get _cacheFile {
+    final name = md5.convert(key.codeUnits).toString();
+    return File(FilePath.join(App.cachePath, 'image_favorites', name));
+  }
+
   Future<void> writeToCache(Uint8List image) async {
-    var fileName = md5.convert(key.codeUnits).toString();
-    var file = File(FilePath.join(App.cachePath, 'image_favorites', fileName));
+    final file = _cacheFile;
     if (!file.existsSync()) {
       file.createSync(recursive: true);
     }
@@ -74,21 +78,15 @@ class ImageFavoritesProvider
   }
 
   Future<Uint8List?> readFromCache() async {
-    var fileName = md5.convert(key.codeUnits).toString();
-    var file = File(FilePath.join(App.cachePath, 'image_favorites', fileName));
+    final file = _cacheFile;
     if (!file.existsSync()) {
       return null;
     }
     return await file.readAsBytes();
   }
 
-  /// Delete a image favorite cache
-  static Future<void> deleteFromCache(ImageFavorite imageFavorite) async {
-    var fileName = md5.convert(imageFavorite.imageKey.codeUnits).toString();
-    var file = File(FilePath.join(App.cachePath, 'image_favorites', fileName));
-    if (file.existsSync()) {
-      await file.delete();
-    }
+  static Future<void> deleteFromCache(ImageFavorite imageFavorite) {
+    return ImageFavoritesProvider(imageFavorite)._cacheFile.deleteIgnoreError();
   }
 
   Future<Uint8List?> getImageFromLocal() async {

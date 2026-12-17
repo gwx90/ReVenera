@@ -20,9 +20,9 @@ void main() async {
 """);
   await File("pubspec.yaml").writeAsString(pubspec);
 
-  var mainDart = await File("lib/main.dart").readAsString();
-  mainDart = mainDart.replaceFirst("Noto Sans CJK", "HarmonyOS Sans");
-  await File("lib/main.dart").writeAsString(mainDart);
+  var themeDart = await File("lib/components/reader_theme.dart").readAsString();
+  themeDart = themeDart.replaceFirst("Noto Sans CJK", "HarmonyOS Sans");
+  await File("lib/components/reader_theme.dart").writeAsString(themeDart);
 
   print("Successfully patched font.");
 }

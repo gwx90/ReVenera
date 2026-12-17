@@ -1,15 +1,34 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:venera/foundation/cache_manager.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/consts.dart';
+import 'package:venera/utils/file_type.dart';
 import 'package:venera/utils/image.dart';
 
 import 'app_dio.dart';
 
 abstract class ImageDownloader {
+  static Future<bool> _isThumbnail(Uint8List data) async {
+    if (data.isEmpty) return false;
+    if (detectFileType(data).mime.startsWith('image/')) return true;
+    // Leave uncommon image formats to the platform codec. This also rejects
+    // HTML error responses returned with a successful HTTP status.
+    final buffer = await ui.ImmutableBuffer.fromUint8List(data);
+    try {
+      final descriptor = await ui.ImageDescriptor.encoded(buffer);
+      descriptor.dispose();
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      buffer.dispose();
+    }
+  }
+
   static Stream<ImageDownloadProgress> loadThumbnail(
       String url, String? sourceKey,
       [String? cid]) async* {
@@ -17,12 +36,16 @@ abstract class ImageDownloader {
     final cache = await CacheManager().findCache(cacheKey);
 
     if (cache != null) {
-      var data = await cache.readAsBytes();
-      yield ImageDownloadProgress(
-        currentBytes: data.length,
-        totalBytes: data.length,
-        imageBytes: data,
-      );
+      final data = await cache.readAsBytes();
+      if (await _isThumbnail(data)) {
+        yield ImageDownloadProgress(
+          currentBytes: data.length,
+          totalBytes: data.length,
+          imageBytes: data,
+        );
+        return;
+      }
+      await CacheManager().delete(cacheKey);
     }
 
     var configs = <String, dynamic>{};
@@ -63,9 +86,9 @@ abstract class ImageDownloader {
     if (expectedBytes == -1) {
       expectedBytes = null;
     }
-    var buffer = <int>[];
-    await for (var data in stream) {
-      buffer.addAll(data);
+    final buffer = BytesBuilder(copy: false);
+    await for (final data in stream) {
+      buffer.add(data);
       if (expectedBytes != null) {
         yield ImageDownloadProgress(
           currentBytes: buffer.length,
@@ -74,17 +97,24 @@ abstract class ImageDownloader {
       }
     }
 
-    if (configs['onResponse'] is JSInvokable) {
-      final uint8List = Uint8List.fromList(buffer);
-      buffer = (configs['onResponse'] as JSInvokable)([uint8List]);
-      (configs['onResponse'] as JSInvokable).free();
+    var bytes = buffer.takeBytes();
+    final transform = configs['onResponse'];
+    if (transform is JSInvokable) {
+      try {
+        final result = transform([bytes]);
+        if (result is! List<int>) throw StateError('Invalid thumbnail data');
+        bytes = result is Uint8List ? result : Uint8List.fromList(result);
+      } finally {
+        transform.free();
+      }
     }
 
-    await CacheManager().writeCache(cacheKey, buffer);
+    if (!await _isThumbnail(bytes)) throw StateError('Invalid thumbnail data');
+    await CacheManager().writeCache(cacheKey, bytes);
     yield ImageDownloadProgress(
-      currentBytes: buffer.length,
-      totalBytes: buffer.length,
-      imageBytes: Uint8List.fromList(buffer),
+      currentBytes: bytes.length,
+      totalBytes: bytes.length,
+      imageBytes: bytes,
     );
   }
 

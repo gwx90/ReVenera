@@ -296,7 +296,7 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
             ),
             title: GestureDetector(
               onTap: context.width < _kTwoPanelChangeWidth
-                  ? favPage.showFolderSelector
+                  ? AppHaptics.withTap(favPage.showFolderSelector)
                   : null,
               child: Text(title),
             ),
@@ -630,7 +630,7 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
             child: SizedBox(
               height: 200,
               child: const Center(
-                child: CircularProgressIndicator(),
+                child: ExpressiveLoadingIndicator(),
               ),
             ),
           )
@@ -860,6 +860,7 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
                             onChanged: disabled
                                 ? null
                                 : (v) {
+                                    AppHaptics.select();
                                     setState(() {
                                       if (v!) {
                                         selectedLocalFolders.add(folder);

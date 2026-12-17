@@ -169,7 +169,7 @@ class FileDownloader {
   }
 
   Future<void> _scheduleDownload() async {
-    var tasks = <Future>[];
+    final tasks = <Future<void>>[];
     while (true) {
       if (_canceled) return;
       if (tasks.length >= maxConcurrent) {
@@ -182,11 +182,8 @@ class FileDownloader {
         break;
       }
       block.downloading = true;
-      var task = _fetchBlock(block);
-      task.then((value) => tasks.remove(task), onError: (e) {
-        if(_canceled) return;
-        throw e;
-      });
+      late final Future<void> task;
+      task = _fetchBlock(block).whenComplete(() => tasks.remove(task));
       tasks.add(task);
     }
     await Future.wait(tasks);

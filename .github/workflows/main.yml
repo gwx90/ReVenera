@@ -81,34 +81,71 @@ jobs:
           name: ios_build
           path: result/
   Build_Android:
+    name: Android ${{ matrix.edition }}
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [foss, fcm]
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
       - run: rm -rf /opt/hostedtoolcache
       - uses: subosito/flutter-action@v2
         with:
           channel: "stable"
           flutter-version-file: pubspec.yaml
           architecture: x64
-      - name: Decode and install certificate
+      - name: Configure release signing
         env:
           STORE_FILE: ${{ secrets.ANDROID_KEYSTORE }}
           PROPERTY_FILE: ${{ secrets.ANDROID_KEY_PROPERTIES }}
         run: |
-            echo "$STORE_FILE" | base64 --decode > android/keystore.jks
-            echo "$PROPERTY_FILE" > android/key.properties
+          if [[ -n "$STORE_FILE" && -n "$PROPERTY_FILE" ]]; then
+            printf '%s' "$STORE_FILE" | base64 --decode > android/keystore.jks
+            printf '%s\n' "$PROPERTY_FILE" > android/key.properties
+          elif [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            echo "::error::Android release signing is required for publishing."
+            exit 1
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: 'oracle'
-          java-version: '17'
+          java-version: '25'
+      - name: Use the runner JDK for Flutter Android builds
+        run: flutter config --jdk-dir="${JAVA_HOME}"
       - name: Check rust-toolchain.toml
         run: rustup show
-      - run: flutter pub get
-      - run: flutter build apk --release
+      - run: flutter pub get --enforce-lockfile
+      - name: Build and audit public APKs
+        run: |
+          options=()
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then options+=(--require-signed); fi
+          python3 tools/build_android.py "${{ matrix.edition }}" "${options[@]}"
       - uses: actions/upload-artifact@v4
         with:
-          name: apks
-          path: build/app/outputs/apk/release
+          name: android-${{ matrix.edition }}
+          path: build/public/${{ matrix.edition }}/*/*.apk
+          if-no-files-found: error
+  Release_Android:
+    needs: Build_Android
+    if: github.event_name == 'release'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: android-*
+          path: android-apks
+          merge-multiple: true
+      - name: Attach both public editions to the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob globstar
+          apks=(android-apks/**/ReVenera-*.apk)
+          [[ ${#apks[@]} == 8 ]]
+          gh release upload "$GITHUB_REF_NAME" "${apks[@]}" --repo "$GITHUB_REPOSITORY"
   Build_Windows:
     runs-on: windows-latest
     steps:
@@ -184,7 +221,7 @@ jobs:
 
   Release:
     runs-on: ubuntu-22.04
-    needs: [Build_MacOS, Build_IOS, Build_Android, Build_Windows, Build_Linux, Build_Linux_ARM64]
+    needs: [Build_MacOS, Build_IOS, Build_Windows, Build_Linux, Build_Linux_ARM64]
     if: github.event_name == 'release'  # 仅在 push 事件时执行
     steps:
       - uses: actions/download-artifact@v4
@@ -194,10 +231,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: ios_build
-          path: outputs
-      - uses: actions/download-artifact@v4
-        with:
-          name: apks
           path: outputs
       - uses: actions/download-artifact@v4
         with:
@@ -221,7 +254,6 @@ jobs:
           files: |
             outputs/*.ipa
             outputs/*.dmg
-            outputs/*.apk
             outputs/*.zip
             outputs/*.exe
             outputs/*.deb

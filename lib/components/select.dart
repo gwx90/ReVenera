@@ -1,5 +1,81 @@
 part of 'components.dart';
 
+const _choiceMotion = Duration(milliseconds: 180);
+
+Duration _choiceDuration(BuildContext context) =>
+    MediaQuery.disableAnimationsOf(context) ? Duration.zero : _choiceMotion;
+
+/// One group of choices, or actions when [selectedIndex] is null.
+class ExpressiveMenu extends StatefulWidget {
+  const ExpressiveMenu({
+    super.key,
+    required this.labels,
+    required this.builder,
+    this.selectedIndex,
+    this.onSelected,
+    this.useRootNavigator = false,
+  });
+
+  final List<String> labels;
+  final int? selectedIndex;
+  final ValueChanged<int>? onSelected;
+  final bool useRootNavigator;
+  final Widget Function(bool expanded, VoidCallback? open) builder;
+
+  @override
+  State<ExpressiveMenu> createState() => _ExpressiveMenuState();
+}
+
+class _ExpressiveMenuState extends State<ExpressiveMenu> {
+  bool expanded = false;
+
+  Future<void> open() async {
+    if (!mounted || expanded || widget.labels.isEmpty) return;
+    final anchor = context.findRenderObject() as RenderBox;
+    final overlay =
+        Navigator.of(
+              context,
+              rootNavigator: widget.useRootNavigator,
+            ).overlay!.context.findRenderObject()
+            as RenderBox;
+    final selected = widget.selectedIndex;
+    final onSelected = widget.onSelected;
+    final origin = anchor.localToGlobal(Offset.zero, ancestor: overlay);
+    final rect = origin & anchor.size;
+    setState(() => expanded = true);
+    final result = await _showChoiceMenu(
+      context,
+      useRootNavigator: widget.useRootNavigator,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(rect.left, rect.bottom + 4, rect.width, 0),
+        Offset.zero & overlay.size,
+      ),
+      width: rect.width,
+      initialValue: selected,
+      items: [
+        for (var i = 0; i < widget.labels.length; i++)
+          _ChoiceEntry(
+            index: i,
+            last: i == widget.labels.length - 1,
+            label: widget.labels[i],
+            selected: selected == null ? null : selected == i,
+          ),
+      ],
+    );
+    if (!mounted) return;
+    setState(() => expanded = false);
+    if (result != null) onSelected?.call(result);
+  }
+
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+    child: Semantics(
+      expanded: expanded,
+      child: widget.builder(expanded, widget.labels.isEmpty ? null : open),
+    ),
+  );
+}
+
 class Select extends StatelessWidget {
   const Select({
     super.key,
@@ -7,82 +83,105 @@ class Select extends StatelessWidget {
     required this.values,
     this.onTap,
     this.minWidth,
+    this.selectedIndex,
   });
 
   final String? current;
-
   final List<String> values;
-
   final void Function(int index)? onTap;
-
   final double? minWidth;
+  final int? selectedIndex;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: context.colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: InkWell(
-        onTap: () {
-          var renderBox = context.findRenderObject() as RenderBox;
-          var offset = renderBox.localToGlobal(Offset.zero);
-          var size = renderBox.size;
-          showMenu(
-            elevation: 3,
-            color: context.brightness == Brightness.light
-                ? const Color(0xFFF6F6F6)
-                : const Color(0xFF1E1E1E),
-            context: context,
-            useRootNavigator: true,
-            constraints: BoxConstraints(
-              minWidth: size.width,
-              maxWidth: size.width,
-            ),
-            position: RelativeRect.fromLTRB(
-              offset.dx,
-              offset.dy + size.height + 2,
-              offset.dx + size.height + 2,
-              offset.dy,
-            ),
-            items: values
-                .map((e) => PopupMenuItem(
-                      height: App.isMobile ? 46 : 40,
-                      value: e,
-                      child: Text(e),
-                    ))
-                .toList(),
-          ).then((value) {
-            if (value != null) {
-              onTap?.call(values.indexOf(value));
-            }
-          });
-        },
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ConstrainedBox(
+    final colors = context.colorScheme;
+    final duration = _choiceDuration(context);
+    return ExpressiveMenu(
+      labels: values,
+      selectedIndex:
+          selectedIndex ?? (current == null ? -1 : values.indexOf(current!)),
+      onSelected: onTap,
+      useRootNavigator: true,
+      builder: (expanded, open) {
+        final radius = BorderRadius.circular(expanded ? 12 : 24);
+        return TextButton(
+          onPressed: open,
+          style: TextButton.styleFrom(
+            visualDensity: VisualDensity.standard,
+            tapTargetSize: MaterialTapTargetSize.padded,
+            minimumSize: const Size(48, 36),
+            padding: EdgeInsets.zero,
+            backgroundColor: expanded
+                ? colors.secondaryContainer
+                : colors.surfaceContainerHighest,
+            animationDuration: duration,
+            shape: RoundedRectangleBorder(borderRadius: radius),
+          ),
+          child: Semantics(
+            label: current == null || current!.isEmpty ? 'Select'.tl : null,
+            child: Container(
               constraints: BoxConstraints(
-                minWidth: minWidth != null ? (minWidth! - 32) : 0,
+                minWidth: (minWidth ?? 32).clamp(32.0, double.infinity) + 24,
+                minHeight: 36,
+                maxWidth: math.max(240, (minWidth ?? 0) + 24),
               ),
-              child: Text(current ?? ' ', style: ts.s14),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: AnimatedSwitcher(
+                      duration: duration,
+                      child: Text(
+                        current ?? ' ',
+                        key: ValueKey(current),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          color: expanded
+                              ? colors.onSecondaryContainer
+                              : colors.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ExpressiveMenuArrow(expanded: expanded),
+                ],
+              ),
             ),
-            const SizedBox(width: 8),
-            Icon(Icons.arrow_drop_down, color: context.colorScheme.primary),
-          ],
-        ).padding(const EdgeInsets.symmetric(horizontal: 12, vertical: 4)),
-      ),
+          ),
+        );
+      },
     );
   }
 }
 
-class FilterChipFixedWidth extends StatefulWidget {
-  const FilterChipFixedWidth(
-      {required this.label,
-      required this.selected,
-      required this.onSelected,
-      super.key});
+class ExpressiveMenuArrow extends StatelessWidget {
+  const ExpressiveMenuArrow({super.key, required this.expanded});
+  final bool expanded;
+
+  @override
+  Widget build(BuildContext context) => AnimatedRotation(
+    turns: expanded ? .5 : 0,
+    duration: _choiceDuration(context),
+    curve: Curves.easeOutCubic,
+    child: Icon(
+      Icons.keyboard_arrow_down_rounded,
+      color: expanded
+          ? context.colorScheme.onSecondaryContainer
+          : context.colorScheme.primary,
+    ),
+  );
+}
+
+class FilterChipFixedWidth extends StatelessWidget {
+  const FilterChipFixedWidth({
+    required this.label,
+    required this.selected,
+    required this.onSelected,
+    super.key,
+  });
 
   final Widget label;
 
@@ -91,86 +190,66 @@ class FilterChipFixedWidth extends StatefulWidget {
   final void Function(bool) onSelected;
 
   @override
-  State<FilterChipFixedWidth> createState() => _FilterChipFixedWidthState();
-}
-
-class _FilterChipFixedWidthState extends State<FilterChipFixedWidth> {
-  get selected => widget.selected;
-
-  double? labelWidth;
-
-  double? labelHeight;
-
-  var key = GlobalKey();
-
-  @override
-  void initState() {
-    Future.microtask(measureSize);
-    super.initState();
-  }
-
-  void measureSize() {
-    final RenderBox renderBox =
-        key.currentContext!.findRenderObject() as RenderBox;
-    labelWidth = renderBox.size.width;
-    labelHeight = renderBox.size.height;
-    setState(() {});
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return Material(
-      textStyle: Theme.of(context).textTheme.labelLarge,
-      child: InkWell(
-        onTap: () => widget.onSelected(true),
-        borderRadius: const BorderRadius.all(Radius.circular(8)),
-        child: AnimatedContainer(
-          duration: _fastAnimationDuration,
-          decoration: BoxDecoration(
-            border: Border.all(color: Theme.of(context).colorScheme.outline),
-            borderRadius: const BorderRadius.all(Radius.circular(8)),
-            color: selected
-                ? Theme.of(context).colorScheme.primaryContainer
-                : null,
+    final colors = context.colorScheme;
+    final foreground = selected
+        ? colors.onSecondaryContainer
+        : colors.onSurfaceVariant;
+    final duration = _choiceDuration(context);
+    // Reserve the same space for the check on both sides of a state change.
+    // This lets Wrap lay out the label once, even with a new locale or scale.
+    final start = selected ? 20.0 : 10.0;
+    return TextButton(
+      onPressed: () {
+        AppHaptics.select();
+        onSelected(true);
+      },
+      style: ButtonStyle(
+        visualDensity: VisualDensity.standard,
+        tapTargetSize: MaterialTapTargetSize.padded,
+        padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+        minimumSize: const WidgetStatePropertyAll(Size(48, 36)),
+        animationDuration: duration,
+        foregroundColor: WidgetStatePropertyAll(foreground),
+        backgroundColor: WidgetStatePropertyAll(
+          selected ? colors.secondaryContainer : colors.surfaceContainerLow,
+        ),
+        shape: WidgetStateProperty.resolveWith(
+          (states) => RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(
+              states.contains(WidgetState.pressed)
+                  ? 8
+                  : selected
+                  ? 12
+                  : 22,
+            ),
+            side: BorderSide(
+              color: selected ? Colors.transparent : colors.outlineVariant,
+            ),
           ),
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          child: labelWidth == null ? firstBuild() : buildContent(),
         ),
       ),
-    );
-  }
-
-  Widget firstBuild() {
-    return Center(
-      child: SizedBox(
-        key: key,
-        child: widget.label,
-      ),
-    );
-  }
-
-  Widget buildContent() {
-    const iconSize = 18.0;
-    const gap = 4.0;
-    return SizedBox(
-      width: iconSize + labelWidth! + gap,
-      height: math.max(iconSize, labelHeight!),
-      child: Stack(
-        children: [
-          AnimatedPositioned(
-            duration: _fastAnimationDuration,
-            left: selected ? (iconSize + gap) : (iconSize + gap) / 2,
-            child: widget.label,
+      child: Semantics(
+        selected: selected,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 36),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Stack(
+            alignment: AlignmentDirectional.centerStart,
+            children: [
+              AnimatedPadding(
+                padding: EdgeInsetsDirectional.only(
+                  start: start,
+                  end: 20 - start,
+                ),
+                duration: duration,
+                curve: Curves.easeOutCubic,
+                child: label,
+              ),
+              if (selected) AnimatedCheckIcon(size: 16, color: foreground),
+            ],
           ),
-          if (selected)
-            Positioned(
-              left: 0,
-              top: 0,
-              bottom: 0,
-              right: labelWidth! + gap,
-              child: const AnimatedCheckIcon(size: iconSize).toCenter(),
-            )
-        ],
+        ),
       ),
     );
   }
@@ -181,38 +260,30 @@ class AnimatedCheckWidget extends AnimatedWidget {
     super.key,
     required Animation<double> animation,
     this.size,
+    this.color,
   }) : super(listenable: animation);
 
   final double? size;
+  final Color? color;
 
   @override
-  Widget build(BuildContext context) {
-    var iconSize = size ?? IconTheme.of(context).size ?? 25;
-    final animation = listenable as Animation<double>;
-    return SizedBox(
-      width: iconSize,
-      height: iconSize,
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: FractionallySizedBox(
-          widthFactor: animation.value,
-          child: ClipRRect(
-            child: Icon(
-              Icons.check,
-              size: iconSize,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Transform.scale(
+    scale: Curves.easeOutCubic.transform(
+      (listenable as Animation<double>).value,
+    ),
+    child: Icon(
+      Icons.check_rounded,
+      size: size,
+      color: color ?? context.colorScheme.primary,
+    ),
+  );
 }
 
 class AnimatedCheckIcon extends StatefulWidget {
-  const AnimatedCheckIcon({this.size, super.key});
+  const AnimatedCheckIcon({this.size, this.color, super.key});
 
   final double? size;
+  final Color? color;
 
   @override
   State<AnimatedCheckIcon> createState() => _AnimatedCheckIconState();
@@ -220,44 +291,42 @@ class AnimatedCheckIcon extends StatefulWidget {
 
 class _AnimatedCheckIconState extends State<AnimatedCheckIcon>
     with SingleTickerProviderStateMixin {
-  late Animation<double> animation;
-  late AnimationController controller;
+  late final _controller = AnimationController(
+    vsync: this,
+    duration: _choiceMotion,
+  );
 
   @override
-  void initState() {
-    controller = AnimationController(
-      vsync: this,
-      duration: _fastAnimationDuration,
-    );
-    animation = Tween<double>(begin: 0, end: 1).animate(controller)
-      ..addListener(() {
-        setState(() {});
-      });
-    controller.forward();
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.value = 1;
+    } else if (_controller.isDismissed) {
+      _controller.forward();
+    }
   }
 
   @override
   void dispose() {
-    controller.dispose();
+    _controller.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    return AnimatedCheckWidget(
-      animation: animation,
-      size: widget.size,
-    );
-  }
+  Widget build(BuildContext context) => AnimatedCheckWidget(
+    animation: _controller,
+    size: widget.size,
+    color: widget.color,
+  );
 }
 
 class OptionChip extends StatelessWidget {
-  const OptionChip(
-      {super.key,
-      required this.text,
-      required this.isSelected,
-      required this.onTap});
+  const OptionChip({
+    super.key,
+    required this.text,
+    required this.isSelected,
+    required this.onTap,
+  });
 
   final String text;
 
@@ -266,29 +335,9 @@ class OptionChip extends StatelessWidget {
   final void Function() onTap;
 
   @override
-  Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: _fastAnimationDuration,
-      decoration: BoxDecoration(
-        color: isSelected
-            ? context.colorScheme.secondaryContainer
-            : context.colorScheme.surface,
-        border: isSelected
-            ? Border.all(color: context.colorScheme.secondaryContainer)
-            : Border.all(color: context.colorScheme.outline),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            child: Text(text),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => FilterChipFixedWidth(
+    label: Text(text),
+    selected: isSelected,
+    onSelected: (_) => onTap(),
+  );
 }

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
@@ -8,6 +8,7 @@ import 'package:venera/foundation/log.dart';
 import 'package:venera/pages/comic_details_page/comic_page.dart';
 import 'package:venera/pages/downloading_page.dart';
 import 'package:venera/pages/favorites/favorites_page.dart';
+import 'package:venera/pages/import_comics_dialog.dart';
 import 'package:venera/utils/cbz.dart';
 import 'package:venera/utils/epub.dart';
 import 'package:venera/utils/io.dart';
@@ -36,6 +37,8 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
 
   Map<LocalComic, bool> selectedComics = {};
 
+  final _removals = RemovalController();
+
   void update() {
     if (keyword.isEmpty) {
       setState(() {
@@ -60,6 +63,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
   @override
   void dispose() {
     LocalManager().removeListener(update);
+    _removals.dispose();
     super.dispose();
   }
 
@@ -73,8 +77,10 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
             content: RadioGroup<LocalSortType>(
               groupValue: sortType,
               onChanged: (v) {
+                if (v == null || v == sortType) return;
+                AppHaptics.select();
                 setState(() {
-                  sortType = v ?? sortType;
+                  sortType = v;
                 });
               },
               child: Column(
@@ -117,14 +123,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
         icon: Icons.delete_outline,
         text: "Delete".tl,
         onClick: () {
-          deleteComics(selectedComics.keys.toList()).then((value) {
-            if (value) {
-              setState(() {
-                multiSelectMode = false;
-                selectedComics.clear();
-              });
-            }
-          });
+          deleteComics(selectedComics.keys.toList());
         },
       ),
       MenuEntry(
@@ -228,6 +227,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
     ];
 
     var body = Scaffold(
+      floatingActionButton: RemovalUndoButton(_removals),
       body: SmoothCustomScrollView(
         slivers: [
           if (!searchMode)
@@ -294,9 +294,30 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                     ),
               actions: multiSelectMode ? selectActions : null,
             ),
+          if (!searchMode && !multiSelectMode)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 480),
+                    child: FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(double.infinity, 56),
+                      ),
+                      onPressed: showImportComicsDialog,
+                      icon: const Icon(Icons.create_new_folder_rounded),
+                      label: Text("Import Comics".tl),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           SliverGridComics(
             comics: comics,
             selections: selectedComics,
+            removals: _removals,
+            onRemove: multiSelectMode ? null : (c) => deleteComics([c as LocalComic]),
             onLongPressed: (c, heroID) {
               setState(() {
                 multiSelectMode = true;
@@ -335,20 +356,14 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                   icon: Icons.delete,
                   text: "Delete".tl,
                   onClick: () {
-                    deleteComics([c as LocalComic]).then((value) {
-                      if (value && multiSelectMode) {
-                        setState(() {
-                          multiSelectMode = false;
-                          selectedComics.clear();
-                        });
-                      }
-                    });
+                    deleteComics([c as LocalComic]);
                   },
                 ),
                 ...exportActions([c as LocalComic]),
               ];
             },
           ),
+          _removals.bottomGap,
         ],
       ),
     );
@@ -374,22 +389,25 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
     );
   }
 
-  Future<bool> deleteComics(List<LocalComic> comics) async {
-    bool isDeleted = false;
-    await showDialog(
-      context: App.rootContext,
+  Future<void> deleteComics(List<LocalComic> comics) async {
+    if (comics.isEmpty) return;
+    bool removeComicFile = false;
+    bool removeFavoriteAndHistory = false;
+    final confirmed = await showDialog<bool>(
+      context: context,
       builder: (context) {
-        bool removeComicFile = true;
-        bool removeFavoriteAndHistory = true;
         return StatefulBuilder(builder: (context, state) {
           return ContentDialog(
-            title: "Delete".tl,
+            title: "Remove".tl,
             content: Column(
               children: [
+                if (comics.length == 1)
+                  ListTile(title: Text(comics.single.title, maxLines: 2, overflow: TextOverflow.ellipsis)),
                 CheckboxListTile(
                   title: Text("Remove local favorite and history".tl),
                   value: removeFavoriteAndHistory,
                   onChanged: (v) {
+                    AppHaptics.select();
                     state(() {
                       removeFavoriteAndHistory = !removeFavoriteAndHistory;
                     });
@@ -399,6 +417,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                   title: Text("Also remove files on disk".tl),
                   value: removeComicFile,
                   onChanged: (v) {
+                    AppHaptics.select();
                     state(() {
                       removeComicFile = !removeComicFile;
                     });
@@ -412,19 +431,11 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                   child: Text("Delete Chapters".tl),
                   onPressed: () {
                     context.pop();
-                    showDeleteChaptersPopWindow(context, comics.first);
+                    showDeleteChaptersPopWindow(context, comics.first, _removals);
                   },
                 ),
               FilledButton(
-                onPressed: () {
-                  context.pop();
-                  LocalManager().batchDeleteComics(
-                    comics,
-                    removeComicFile,
-                    removeFavoriteAndHistory,
-                  );
-                  isDeleted = true;
-                },
+                onPressed: () => Navigator.pop(context, true),
                 child: Text("Confirm".tl),
               ),
             ],
@@ -432,7 +443,20 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
         });
       },
     );
-    return isDeleted;
+    if (confirmed != true || !mounted) return;
+    await _removals.remove(comics, () {
+      _removals.remember(LocalManager().removeForUndo(
+        comics,
+        removeFiles: removeComicFile,
+        removeRelated: removeFavoriteAndHistory,
+      ));
+      if (mounted && multiSelectMode) {
+        setState(() {
+          multiSelectMode = false;
+          selectedComics.clear();
+        });
+      }
+    });
   }
 
   List<MenuEntry> exportActions(List<LocalComic> comics) {
@@ -581,7 +605,7 @@ Future<void> openComicFolder(LocalComic comic) async {
   }
 }
 
-void showDeleteChaptersPopWindow(BuildContext context, LocalComic comic) {
+void showDeleteChaptersPopWindow(BuildContext context, LocalComic comic, RemovalController removals) {
   var chapters = <String>[];
 
   showPopUpWidget(
@@ -601,6 +625,7 @@ void showDeleteChaptersPopWindow(BuildContext context, LocalComic comic) {
                     title: Text(chapter),
                     value: chapters.contains(id),
                     onChanged: (v) {
+                      AppHaptics.select();
                       setState(() {
                         if (v == true) {
                           chapters.add(id);
@@ -620,10 +645,16 @@ void showDeleteChaptersPopWindow(BuildContext context, LocalComic comic) {
                 children: [
                   FilledButton(
                     onPressed: () {
-                      Future.delayed(const Duration(milliseconds: 200), () {
-                        LocalManager().deleteComicChapters(comic, chapters);
-                      });
                       App.rootContext.pop();
+                      if (chapters.isEmpty) return;
+                      void removeChapters() => removals.remember(
+                        LocalManager().removeChaptersForUndo(comic, chapters),
+                      );
+                      if (chapters.length == comic.downloadedChapters.length) {
+                        removals.remove([comic], removeChapters);
+                      } else {
+                        removeChapters();
+                      }
                     },
                     child: Text("Submit".tl),
                   )

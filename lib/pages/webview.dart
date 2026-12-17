@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:desktop_webview_window/desktop_webview_window.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:url_launcher/url_launcher_string.dart';
@@ -146,7 +146,7 @@ class _AppWebviewState extends State<AppWebview> {
                       text: (await controller?.getUrl())!.toString())),
                 ),
                 MenuEntry(
-                  icon: Icons.refresh,
+                  icon: Icons.refresh_rounded,
                   text: "Reload".tl,
                   onClick: () => controller?.reload(),
                 ),
@@ -177,7 +177,7 @@ class _AppWebviewState extends State<AppWebview> {
         Positioned.fill(child: body),
         if (_progress < 1.0)
           const Positioned.fill(
-              child: Center(child: CircularProgressIndicator()))
+              child: Center(child: ExpressiveLoadingIndicator()))
       ],
     );
 

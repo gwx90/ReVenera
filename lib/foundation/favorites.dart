@@ -16,6 +16,7 @@ import 'dart:io';
 import 'app.dart';
 import 'comic_source/comic_source.dart';
 import 'comic_type.dart';
+import 'undo_action.dart';
 
 String _getTimeString(DateTime time) {
   return time.toIso8601String().replaceFirst("T", " ").substring(0, 19);
@@ -784,12 +785,39 @@ class LocalFavoritesManager with ChangeNotifier {
       where folder_name == ?;
     """, [name]);
     counts.remove(name);
+    if (appdata.settings['followUpdatesFolder'] == name) {
+      appdata.settings['followUpdatesFolder'] = null;
+      appdata.saveData();
+    }
     refreshHashedIds();
     notifyListeners();
   }
 
-  void deleteComicWithId(String folder, String id, ComicType type) {
-    LocalFavoriteImageProvider.delete(id, type.value);
+  /// Preserve the complete row, including follow status, sort order and timestamps.
+  UndoAction? removeForUndo(String folder, String id, ComicType type) {
+    if (!existsFolder(folder)) return null;
+    final row = _db.select(
+      'SELECT * FROM "$folder" WHERE id = ? AND type = ?',
+      [id, type.value],
+    ).firstOrNull;
+    if (row == null) return null;
+    deleteComicWithId(folder, id, type, keepCover: true);
+    return UndoAction(() {
+      if (!existsFolder(folder) || find(id, type).contains(folder)) return;
+      final columns = row.keys.map((name) => '"${name.replaceAll('"', '""')}"').join(',');
+      final params = List.filled(row.length, '?').join(',');
+      _db.execute('INSERT INTO "$folder" ($columns) VALUES ($params)', row.values.toList());
+      counts[folder] = count(folder);
+      final hash = id.hashCode ^ type.value;
+      _hashedIds[hash] = (_hashedIds[hash] ?? 0) + 1;
+      notifyListeners();
+      updateFollowUpdatesUI();
+    }, expire: () {
+      if (!isExist(id, type)) LocalFavoriteImageProvider.delete(id, type.value);
+    });
+  }
+
+  void deleteComicWithId(String folder, String id, ComicType type, {bool keepCover = false}) {
     _db.execute("""
       delete from "$folder"
       where id == ? and type == ?;
@@ -800,6 +828,10 @@ class LocalFavoritesManager with ChangeNotifier {
       counts[folder] = count(folder);
     }
     reduceHashedId(id, type.value);
+    // The same cover is shared by every folder containing this comic.
+    if (!keepCover && !isExist(id, type)) {
+      LocalFavoriteImageProvider.delete(id, type.value);
+    }
     notifyListeners();
   }
 
@@ -930,6 +962,10 @@ class LocalFavoritesManager with ChangeNotifier {
     """, [after, before]);
     counts[after] = counts[before] ?? 0;
     counts.remove(before);
+    if (appdata.settings['followUpdatesFolder'] == before) {
+      appdata.settings['followUpdatesFolder'] = after;
+      appdata.saveData();
+    }
     notifyListeners();
   }
 
@@ -1146,28 +1182,65 @@ class LocalFavoritesManager with ChangeNotifier {
     }
   }
 
-  void updateUpdateTime(
+  bool updateUpdateTime(
     String folder,
     String id,
     ComicType type,
-    String updateTime,
-  ) {
-    var oldTime = _db.select("""
-      select last_update_time from "$folder"
-      where id == ? and type == ?;
-    """, [id, type.value]).first['last_update_time'];
-    var hasNewUpdate = oldTime != updateTime;
+    String updateTime, {
+    bool markUpdated = true,
+  }) {
+    final rows = _db.select("""
+      SELECT last_update_time FROM "$folder" WHERE id = ? AND type = ?;
+    """, [id, type.value]);
+    if (rows.isEmpty) return false;
+    // A slower request must not overwrite a fresher check. Source dates
+    // may lack zero padding, so lexical comparison would misorder months.
+    int? dateKey(String? value) {
+      final date = value?.split('-');
+      if (date == null || date.length != 3) return null;
+      return int.tryParse(date.map((s) => s.padLeft(2, '0')).join());
+    }
+
+    final previous = rows.first['last_update_time'] as String?;
+    final last = dateKey(previous);
+    final next = dateKey(updateTime);
+    if (previous == updateTime || (last != null && next != null && next <= last)) {
+      updateCheckTime(folder, id, type);
+      return false;
+    }
     _db.execute("""
-      update "$folder"
-      set last_update_time = ?, has_new_update = ?, last_check_time = ?
-      where id == ? and type == ?;
-    """, [
-      updateTime,
-      hasNewUpdate ? 1 : 0,
-      DateTime.now().millisecondsSinceEpoch,
-      id,
-      type.value,
-    ]);
+      UPDATE "$folder"
+      SET last_update_time = ?, has_new_update = ?, last_check_time = ?
+      WHERE id = ? AND type = ?;
+    """, [updateTime, markUpdated ? 1 : 0, DateTime.now().millisecondsSinceEpoch, id, type.value]);
+    return markUpdated;
+  }
+
+  // JM and E-Hentai can publish new chapters or galleries without changing
+  // the date on the original work. Keep the last marker after marking it read.
+  int applyRemoteUpdates(String folder, Map<(String, String), int> changes) {
+    if (appdata.settings['followUpdatesFolder'] != folder ||
+        !existsFolder(folder) || changes.isEmpty) {
+      return 0;
+    }
+    final columns = _db.select('PRAGMA table_info("$folder")');
+    if (!columns.any((c) => c['name'] == 'last_remote_update')) {
+      _db.execute('ALTER TABLE "$folder" ADD COLUMN last_remote_update INTEGER');
+    }
+    var changed = 0;
+    for (final entry in changes.entries) {
+      final (key, id) = entry.key;
+      final seconds = entry.value;
+      final date = DateTime.fromMillisecondsSinceEpoch(seconds * 1000)
+          .toIso8601String().split('T').first;
+      _db.execute("""
+        UPDATE "$folder" SET has_new_update = 1, last_remote_update = ?, last_update_time = ?
+        WHERE id = ? AND type = ? AND (last_remote_update IS NULL OR last_remote_update < ?)
+      """, [seconds, date, id, ComicType.fromKey(key).value, seconds]);
+      changed += _db.updatedRows;
+    }
+    if (changed > 0) updateFollowUpdatesUI();
+    return changed;
   }
 
   void updateCheckTime(
@@ -1229,8 +1302,8 @@ class LocalFavoritesManager with ChangeNotifier {
   }
 
   void markAsRead(String id, ComicType type) {
-    var folder = appdata.settings['followUpdatesFolder'];
-    if (!existsFolder(folder)) {
+    final folder = appdata.settings['followUpdatesFolder'];
+    if (folder is! String || !existsFolder(folder)) {
       return;
     }
     _db.execute("""

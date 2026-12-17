@@ -5,7 +5,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -312,7 +312,9 @@ class _ReaderState extends State<Reader>
     if (event.logicalKey == LogicalKeyboardKey.f12 && event is KeyUpEvent) {
       fullscreen();
     }
-    _imageViewController?.handleKeyEvent(event);
+    if (focusNode.hasPrimaryFocus || event is KeyUpEvent) {
+      _imageViewController?.handleKeyEvent(event);
+    }
   }
 
   @override
@@ -620,8 +622,11 @@ abstract mixin class _ReaderLocation {
 
   void update();
 
-  bool enablePageAnimation(String cid, ComicType type) => appdata.settings
-      .getReaderSetting(cid, type.sourceKey, 'enablePageAnimation');
+  BuildContext get context;
+
+  bool enablePageAnimation(String cid, ComicType type) =>
+      !MediaQuery.disableAnimationsOf(context) &&
+      appdata.settings.getReaderSetting(cid, type.sourceKey, 'enablePageAnimation');
 
   _ImageViewController? _imageViewController;
 

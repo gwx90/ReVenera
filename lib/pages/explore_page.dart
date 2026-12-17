@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
@@ -46,7 +46,7 @@ class _ExplorePageState extends State<ExplorePage>
   }
 
   void onNaviItemTapped(int index) {
-    if (index == 2) {
+    if (index == 2 && pages.isNotEmpty) {
       int page = controller.index;
       String currentPageId = pages[page];
       GlobalState.find<_SingleExplorePageState>(currentPageId).toTop();
@@ -96,13 +96,10 @@ class _ExplorePageState extends State<ExplorePage>
     GlobalState.find<_SingleExplorePageState>(currentPageId).refresh();
   }
 
-  Widget buildFAB() => Material(
-        color: Colors.transparent,
-        child: FloatingActionButton(
-          key: const Key("FAB"),
-          onPressed: refresh,
-          child: const Icon(Icons.refresh),
-        ),
+  Widget buildFAB() => ExpressiveRefreshButton(
+        key: const Key("FAB"),
+        onPressed: refresh,
+        floating: true,
       );
 
   Tab buildTab(String i) {
@@ -362,6 +359,8 @@ class _MixedExplorePage extends StatefulWidget {
 
 class _MixedExplorePageState
     extends MultiPageLoadingState<_MixedExplorePage, Object> {
+  final _indicatorKey = GlobalKey<RefreshIndicatorState>();
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -369,7 +368,12 @@ class _MixedExplorePageState
   }
 
   void refresh() {
-    reset();
+    final indicator = _indicatorKey.currentState;
+    if (indicator != null) {
+      indicator.show();
+    } else if (!isLoading) {
+      reset();
+    }
   }
 
   Iterable<Widget> buildSlivers(BuildContext context, List<Object> data) sync* {
@@ -377,11 +381,9 @@ class _MixedExplorePageState
     for (var part in data) {
       if (part is ExplorePagePart) {
         if (cache.isNotEmpty) {
-          yield SliverGridComics(
-            comics: (cache),
-          );
+          yield SliverGridComics(comics: cache);
           yield const SliverToBoxAdapter(child: Divider());
-          cache.clear();
+          cache = [];
         }
         yield* _buildExplorePagePart(part, widget.sourceKey);
         yield const SliverToBoxAdapter(child: Divider());
@@ -390,20 +392,24 @@ class _MixedExplorePageState
       }
     }
     if (cache.isNotEmpty) {
-      yield SliverGridComics(
-        comics: (cache),
-      );
+      yield SliverGridComics(comics: cache);
     }
   }
 
   @override
   Widget buildContent(BuildContext context, List<Object> data) {
-    return SmoothCustomScrollView(
-      controller: widget.controller,
-      slivers: [
-        ...buildSlivers(context, data),
-        const SliverListLoadingIndicator(),
-      ],
+    return ExpressiveRefreshIndicator(
+      indicatorKey: _indicatorKey,
+      onRefresh: reset,
+      child: SmoothCustomScrollView(
+        key: ObjectKey(data),
+        controller: widget.controller,
+        alwaysScrollable: true,
+        slivers: [
+          ...buildSlivers(context, data),
+          if (isLoadingNext) const SliverListLoadingIndicator(),
+        ],
+      ),
     );
   }
 
@@ -426,26 +432,29 @@ Iterable<Widget> _buildExplorePagePart(
     ExplorePagePart part, String sourceKey) sync* {
   Widget buildTitle(ExplorePagePart part) {
     return SliverToBoxAdapter(
-      child: SizedBox(
-        height: 60,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 5, 10),
-          child: Row(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
             children: [
-              Text(
-                part.title,
-                style:
-                    const TextStyle(fontSize: 20, fontWeight: FontWeight.w500),
+              Builder(
+                builder: (context) => Text(
+                  part.title,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
               ),
-              const Spacer(),
               if (part.viewMore != null)
                 TextButton(
-                  onPressed: () {
-                    var context = App.mainNavigatorKey!.currentContext!;
-                    part.viewMore!.jump(context);
-                  },
+                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                  onPressed: () => part.viewMore!.jump(
+                    App.mainNavigatorKey!.currentContext!,
+                  ),
                   child: Text("View more".tl),
-                )
+                ),
             ],
           ),
         ),
@@ -454,7 +463,7 @@ Iterable<Widget> _buildExplorePagePart(
   }
 
   Widget buildComics(ExplorePagePart part) {
-    return SliverGridComics(comics: part.comics);
+    return SliverGridComics(key: ObjectKey(part), comics: part.comics);
   }
 
   yield buildTitle(part);
@@ -483,96 +492,77 @@ class _MultiPartExplorePage extends StatefulWidget {
 }
 
 class _MultiPartExplorePageState extends State<_MultiPartExplorePage> {
-  late final ExplorePageData data;
-
+  final _indicatorKey = GlobalKey<RefreshIndicatorState>();
+  Future<void>? _pending;
   List<ExplorePagePart>? parts;
-
-  bool loading = true;
-
   String? message;
-
-  Map<String, dynamic> get state => {
-        "loading": loading,
-        "message": message,
-        "parts": parts,
-      };
-
-  void restoreState(dynamic state) {
-    if (state == null) return;
-    loading = state["loading"];
-    message = state["message"];
-    parts = state["parts"];
-  }
-
-  void storeState() {
-    PageStorage.of(context).writeState(context, state);
-  }
-
-  void refresh() {
-    setState(() {
-      loading = true;
-      message = null;
-      parts = null;
-    });
-    storeState();
-  }
 
   @override
   void initState() {
     super.initState();
-    data = widget.data;
+    final state = PageStorage.of(context).readState(context);
+    parts = state?['parts'];
+    message = state?['message'];
+    if (parts == null && message == null) load();
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    restoreState(PageStorage.of(context).readState(context));
     widget.refreshHandlerCallback(refresh);
   }
 
-  void load() async {
-    var res = await data.loadMultiPart!();
-    loading = false;
-    if (mounted) {
-      setState(() {
-        if (res.error) {
-          message = res.errorMessage;
-        } else {
-          parts = res.data;
-        }
-      });
-      storeState();
+  void refresh() {
+    final indicator = _indicatorKey.currentState;
+    if (indicator != null) {
+      indicator.show();
+    } else {
+      load();
     }
+  }
+
+  Future<void> load() =>
+      _pending ??= _fetch().whenComplete(() => _pending = null);
+
+  Future<void> _fetch() async {
+    if (message != null) setState(() => message = null);
+    try {
+      final result = await Future.sync(widget.data.loadMultiPart!);
+      if (!mounted) return;
+      if (result.error) throw result.errorMessage!;
+      final updated = result.data;
+      setState(() => parts = updated);
+    } catch (e) {
+      if (!mounted) return;
+      if (parts != null) {
+        context.showMessage(message: e.toString());
+        return;
+      }
+      setState(() => message = e.toString());
+    }
+    PageStorage.of(context).writeState(context, {
+      'parts': parts,
+      'message': message,
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    if (loading) {
-      load();
-      return const Center(
-        child: CircularProgressIndicator(),
-      );
-    } else if (message != null) {
-      return NetworkError(
-        message: message!,
-        retry: () {
-          setState(() {
-            loading = true;
-            message = null;
-          });
-        },
-        withAppbar: false,
-      );
-    } else {
-      return buildPage();
+    if (message != null) {
+      return NetworkError(message: message!, retry: load, withAppbar: false);
     }
-  }
-
-  Widget buildPage() {
-    return SmoothCustomScrollView(
-      key: const PageStorageKey('scroll'),
-      controller: widget.controller,
-      slivers: _buildPage().toList(),
+    if (parts == null) {
+      return const Center(child: ExpressiveLoadingIndicator());
+    }
+    return ExpressiveRefreshIndicator(
+      indicatorKey: _indicatorKey,
+      onRefresh: load,
+      child: SmoothCustomScrollView(
+        key: const PageStorageKey('scroll'),
+        controller: widget.controller,
+        alwaysScrollable: true,
+        slivers: _buildPage().toList(),
+      ),
     );
   }
 

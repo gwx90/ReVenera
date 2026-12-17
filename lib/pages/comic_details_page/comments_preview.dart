@@ -1,14 +1,10 @@
 part of 'comic_page.dart';
 
 class _CommentsPart extends StatefulWidget {
-  const _CommentsPart({
-    required this.comments,
-    required this.showMore,
-  });
+  const _CommentsPart({required this.comments, required this.showMore});
 
   final List<Comment> comments;
-
-  final void Function() showMore;
+  final VoidCallback? showMore;
 
   @override
   State<_CommentsPart> createState() => _CommentsPartState();
@@ -17,82 +13,98 @@ class _CommentsPart extends StatefulWidget {
 class _CommentsPartState extends State<_CommentsPart> {
   final scrollController = ScrollController();
 
-  late List<Comment> comments;
-
   @override
-  void initState() {
-    comments = widget.comments.where((c) => !_shouldBlockComment(c)).toList();
-    super.initState();
+  void dispose() {
+    scrollController.dispose();
+    super.dispose();
+  }
+
+  void _move(double delta) {
+    final target = (scrollController.offset + delta).clamp(
+      0.0,
+      scrollController.position.maxScrollExtent,
+    );
+    if (MediaQuery.disableAnimationsOf(context)) {
+      scrollController.jumpTo(target);
+    } else {
+      scrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOutCubic,
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return MultiSliver(
-      children: [
-        SliverLazyToBoxAdapter(
-          child: ListTile(
-            title: Text("Comments".tl),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  icon: const Icon(Icons.chevron_left),
-                  onPressed: () {
-                    scrollController.animateTo(
-                      scrollController.position.pixels - 340,
-                      duration: const Duration(milliseconds: 200),
-                      curve: Curves.ease,
-                    );
-                  },
-                ),
-                IconButton(
-                  icon: const Icon(Icons.chevron_right),
-                  onPressed: () {
-                    scrollController.animateTo(
-                      scrollController.position.pixels + 340,
-                      duration: const Duration(milliseconds: 200),
-                      curve: Curves.ease,
-                    );
-                  },
-                ),
-              ],
-            ),
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+    final comments = widget.comments
+        .where((c) => !_shouldBlockComment(c))
+        .toList();
+    if (comments.isEmpty) return const SliverToBoxAdapter();
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final labels = MaterialLocalizations.of(context);
+    return SliverToBoxAdapter(
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final width = math.min(
+            352.0,
+            box.maxWidth - (comments.length > 1 ? 24 : 0),
+          );
+          final overflow = comments.length * (width + 8) - 8 > box.maxWidth;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              _SectionHeading(
+                'Comments'.tl,
+                Icons.forum_outlined,
+                trailing: overflow
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: labels.previousPageTooltip,
+                            icon: const Icon(Icons.chevron_left_rounded),
+                            onPressed: () => _move(-width - 8),
+                          ),
+                          IconButton(
+                            tooltip: labels.nextPageTooltip,
+                            icon: const Icon(Icons.chevron_right_rounded),
+                            onPressed: () => _move(width + 8),
+                          ),
+                        ],
+                      )
+                    : null,
+              ),
               SizedBox(
-                height: 184,
-                child: MediaQuery.removePadding(
-                  removeTop: true,
-                  context: context,
-                  child: ListView.builder(
-                    controller: scrollController,
-                    scrollDirection: Axis.horizontal,
-                    itemCount: comments.length,
-                    itemBuilder: (context, index) {
-                      return _CommentWidget(comment: comments[index]);
-                    },
+                height: 72 + 108 * scale,
+                child: ListView.separated(
+                  controller: scrollController,
+                  scrollDirection: Axis.horizontal,
+                  padding: EdgeInsets.zero,
+                  itemCount: comments.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (context, index) => SizedBox(
+                    width: width,
+                    child: _CommentWidget(comment: comments[index]),
                   ),
                 ),
               ),
-              const SizedBox(height: 8),
-              _ActionButton(
-                icon: const Icon(Icons.comment),
-                text: "View more".tl,
-                onPressed: widget.showMore,
-                iconColor: context.useTextColor(Colors.green),
-              ).fixHeight(48).paddingRight(8).toAlign(Alignment.centerRight),
-              const SizedBox(height: 8),
+              if (widget.showMore != null)
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: PressFeedback(
+                    child: TextButton.icon(
+                      onPressed: widget.showMore,
+                      label: Text('View more'.tl),
+                      icon: const Icon(Icons.arrow_forward_rounded),
+                      iconAlignment: IconAlignment.end,
+                    ),
+                  ),
+                ),
             ],
-          ),
-        ),
-        const SliverToBoxAdapter(
-          child: Divider(),
-        ),
-      ],
+          );
+        },
+      ),
     );
   }
 }
@@ -104,48 +116,61 @@ class _CommentWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    final type = Theme.of(context).textTheme;
+    final placeholder = Icon(
+      Icons.person_rounded,
+      color: colors.onSecondaryContainer,
+    );
     return Container(
-      height: double.infinity,
-      margin: const EdgeInsets.fromLTRB(16, 8, 0, 8),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      width: 324,
       decoration: BoxDecoration(
-        color: context.colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(12),
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(24),
       ),
+      padding: const EdgeInsets.all(16),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              if (comment.avatar != null)
-                Container(
+              ClipOval(
+                child: Container(
                   width: 36,
                   height: 36,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(18),
-                    color: context.colorScheme.surfaceContainer,
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Image(
-                    image: CachedImageProvider(comment.avatar!),
-                    width: 36,
-                    height: 36,
-                    fit: BoxFit.cover,
-                  ),
-                ).paddingRight(8),
-              Text(comment.userName, style: ts.bold),
+                  color: colors.secondaryContainer,
+                  child: comment.avatar?.trim().isNotEmpty == true
+                      ? Image(
+                          image: CachedImageProvider(comment.avatar!),
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => placeholder,
+                        )
+                      : placeholder,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  comment.userName,
+                  style: type.titleSmall,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ],
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 10),
           Expanded(
-            child: RichCommentContent(
-              text: comment.content,
-              showImages: false,
-            ).fixWidth(324),
+            child: RichCommentContent(text: comment.content, showImages: false),
           ),
-          const SizedBox(height: 4),
-          if (comment.time != null)
-            Text(comment.time!, style: ts.s12).toAlign(Alignment.centerLeft),
+          if (comment.time != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              comment.time!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+            ),
+          ],
         ],
       ),
     );

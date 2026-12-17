@@ -36,7 +36,8 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
 
   @override
   void initState() {
-    favPage = widget.favPage ??
+    favPage =
+        widget.favPage ??
         context.findAncestorStateOfType<_FavoritesPageState>()!;
     favPage.folderList = this;
     folders = LocalFavoritesManager().folderNames;
@@ -76,10 +77,7 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
                   const SizedBox(width: 8),
                   const CloseButton(),
                   const SizedBox(width: 8),
-                  Text(
-                    "Folders".tl,
-                    style: ts.s18,
-                  ),
+                  Text("Folders".tl, style: ts.s18),
                 ],
               ),
             ).paddingTop(context.padding.top),
@@ -109,7 +107,7 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
                 return buildNetworkFolder(networkFolders[index]);
               },
             ),
-          )
+          ),
         ],
       ),
     );
@@ -120,10 +118,7 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         children: [
-          Icon(
-            Icons.local_activity,
-            color: context.colorScheme.secondary,
-          ),
+          Icon(Icons.local_activity, color: context.colorScheme.secondary),
           const SizedBox(width: 12),
           Text("Local".tl),
           const Spacer(),
@@ -172,20 +167,15 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
       ),
       child: Row(
         children: [
-          Icon(
-            Icons.cloud,
-            color: context.colorScheme.secondary,
-          ),
+          Icon(Icons.cloud, color: context.colorScheme.secondary),
           const SizedBox(width: 12),
           Text("Network".tl),
           const Spacer(),
           IconButton(
+            tooltip: 'Network settings'.tl,
             icon: const Icon(Icons.settings),
             onPressed: () {
-              showPopUpWidget(
-                App.rootContext,
-                setFavoritesPagesWidget(),
-              );
+              showPopUpWidget(App.rootContext, setFavoritesPagesWidget());
             },
           ),
         ],
@@ -204,84 +194,93 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
     var folderName = name == _localAllFolderLabel
         ? "All".tl
         : getFavoriteDataOrNull(name)?.title ?? name;
-    return InkWell(
-      onTap: () {
-        if (isSelected) {
-          return;
-        }
-        favPage.setFolder(false, name);
-        widget.onSelected?.call();
-      },
-      child: Container(
-        height: 42,
-        alignment: Alignment.centerLeft,
-        decoration: BoxDecoration(
-          color: isSelected
-              ? context.colorScheme.primaryContainer.toOpacity(0.36)
-              : null,
-          border: Border(
-            left: BorderSide(
-              color:
-                  isSelected ? context.colorScheme.primary : Colors.transparent,
-              width: 2,
-            ),
-          ),
-        ),
-        padding: const EdgeInsets.only(left: 16),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(folderName),
-            ),
-            Container(
-              margin: EdgeInsets.only(right: 8),
-              padding: EdgeInsets.symmetric(
-                horizontal: 8,
-                vertical: 2,
-              ),
-              decoration: BoxDecoration(
-                color: context.colorScheme.surfaceContainer,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(count.toString()),
-            ),
-          ],
-        ),
-      ),
-    );
+    return _folderTile(name, folderName, isSelected, count: count);
   }
 
   Widget buildNetworkFolder(String key) {
-    var data = getFavoriteDataOrNull(key);
-    if (data == null) {
-      return const SizedBox();
-    }
-    bool isSelected = key == favPage.folder && favPage.isNetwork;
-    return InkWell(
-      onTap: () {
-        if (isSelected) {
-          return;
-        }
-        favPage.setFolder(true, key);
-        widget.onSelected?.call();
-      },
-      child: Container(
-        height: 42,
-        alignment: Alignment.centerLeft,
-        decoration: BoxDecoration(
-          color: isSelected
-              ? context.colorScheme.primaryContainer.toOpacity(0.36)
-              : null,
-          border: Border(
-            left: BorderSide(
-              color:
-                  isSelected ? context.colorScheme.primary : Colors.transparent,
-              width: 2,
+    final data = getFavoriteDataOrNull(key);
+    if (data == null) return const SizedBox.shrink();
+    return _folderTile(
+      key,
+      data.title,
+      key == favPage.folder && favPage.isNetwork,
+    );
+  }
+
+  Widget _folderTile(String name, String title, bool selected, {int? count}) {
+    final colors = context.colorScheme;
+    final network = count == null;
+    final foreground = selected
+        ? colors.onSecondaryContainer
+        : colors.onSurface;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: Material(
+          color: selected ? colors.secondaryContainer : Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(selected ? 24 : 14),
+          ),
+          animationDuration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 180),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () {
+              if (selected) return;
+              favPage.setFolder(network, name);
+              widget.onSelected?.call();
+            },
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      network
+                          ? Icons.cloud_outlined
+                          : (selected
+                                ? Icons.folder_rounded
+                                : Icons.folder_outlined),
+                      color: foreground,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: TextStyle(
+                          color: foreground,
+                          fontWeight: selected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    if (count != null) ...[
+                      const SizedBox(width: 6),
+                      Badge(
+                        backgroundColor: selected
+                            ? colors.primary
+                            : colors.surfaceContainerHighest,
+                        textColor: selected
+                            ? colors.onPrimary
+                            : colors.onSurfaceVariant,
+                        label: Text('$count'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ),
         ),
-        padding: const EdgeInsets.only(left: 16),
-        child: Text(data.title),
       ),
     );
   }

@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="share_text">搜尋</string>
+    <string name="follow_updates_channel">追更提醒</string>
+    <string name="follow_preview_device">測試成功 · 本機通知</string>
+    <string name="follow_preview_fcm">測試成功 · FCM 推送</string>
+    <string name="follow_session_expired">有漫畫源登入已過期，請開啟 ReVenera 恢復追更。</string>
+    <plurals name="follow_updates_count">
+        <item quantity="other">你追更的 %1$d 部漫畫有更新</item>
+    </plurals>
 </resources>

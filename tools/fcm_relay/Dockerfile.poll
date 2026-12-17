@@ -1,0 +1,7 @@
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends python3 openssl ca-certificates qrencode \
+    && rm -rf /var/lib/apt/lists/* && install -d -m 700 -o 65532 -g 65532 /data
+WORKDIR /app
+COPY checker.py source_metadata.py fcm_sender.py private_server.py docker_poll.py ./
+USER 65532:65532
+CMD ["python3", "-B", "docker_poll.py", "serve"]

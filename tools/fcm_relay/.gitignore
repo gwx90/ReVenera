@@ -1,0 +1,11 @@
+# Keep deployment configuration and local test data outside version control.
+.env*
+*.pem
+*.crt
+*.key
+*.sqlite3*
+*.db*
+secret
+project.sha256
+*.json
+__pycache__/

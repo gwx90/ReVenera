@@ -31,7 +31,7 @@ venera --headless webdav up
 
 ### `updatescript`
 
-Update comic source scripts.
+Update comic source scripts from the selected catalog. If the script URL changes, review and apply that update in the app. The headless command only accepts the existing URL or its equivalent mirror in the original Venera repository. Catalog errors and partial update failures return a nonzero exit code.
 
 - **`updatescript all`**: Checks for and applies all available updates for your comic source scripts.
 

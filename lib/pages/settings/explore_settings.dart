@@ -13,6 +13,10 @@ class _ExploreSettingsState extends State<ExploreSettings> {
     return SmoothCustomScrollView(
       slivers: [
         SliverAppbar(title: Text("Explore".tl)),
+        _PopupWindowSetting(
+          title: 'Daily picks'.tl,
+          builder: () => const RecommendationSettings(),
+        ).toSliver(),
         SelectSetting(
           title: "Display mode of comic tile".tl,
           settingKey: "comicDisplayMode",
@@ -22,8 +26,10 @@ class _ExploreSettingsState extends State<ExploreSettings> {
           },
         ).toSliver(),
         _SliderSetting(
+          icon: Icons.grid_view_rounded,
           title: "Size of comic tile".tl,
           settingsIndex: "comicTileScale",
+          formatValue: (value) => '${(value * 100).round()}%',
           interval: 0.05,
           min: 0.5,
           max: 1.5,

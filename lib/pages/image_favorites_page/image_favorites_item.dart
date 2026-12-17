@@ -6,13 +6,17 @@ class _ImageFavoritesItem extends StatefulWidget {
     required this.selectedImageFavorites,
     required this.addSelected,
     required this.multiSelectMode,
-    required this.finalImageFavoritesComicList,
+    required this.removals,
+    required this.onRemoveGroup,
+    required this.onRemoveImages,
   });
 
   final ImageFavoritesComic imageFavoritesComic;
   final Function(ImageFavorite) addSelected;
   final Map<ImageFavorite, bool> selectedImageFavorites;
-  final List<ImageFavoritesComic> finalImageFavoritesComicList;
+  final RemovalController removals;
+  final VoidCallback onRemoveGroup;
+  final void Function(Iterable<ImageFavorite>) onRemoveImages;
   final bool multiSelectMode;
 
   @override
@@ -20,8 +24,6 @@ class _ImageFavoritesItem extends StatefulWidget {
 }
 
 class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
-  late final imageFavorites = widget.imageFavoritesComic.images.toList();
-
   void goComicInfo(ImageFavoritesComic comic) {
     App.mainNavigatorKey?.currentContext?.to(() => ComicPage(
           id: comic.id,
@@ -45,6 +47,7 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
         builder: (context) => ImageFavoritesPhotoView(
               comic: widget.imageFavoritesComic,
               imageFavorite: imageFavorite,
+              onRemoveImages: widget.onRemoveImages,
             )));
   }
 
@@ -101,12 +104,20 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
             goPhotoView(widget.imageFavoritesComic.images.first);
           },
         ),
+        if (!widget.multiSelectMode)
+          MenuEntry(
+            icon: Icons.delete_outline_rounded,
+            text: 'Remove'.tl,
+            color: context.colorScheme.error,
+            onClick: widget.onRemoveGroup,
+          ),
       ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final images = widget.imageFavoritesComic.images.toList();
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       decoration: BoxDecoration(
@@ -133,13 +144,15 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            buildTop(),
+            buildTop(images.length),
             SizedBox(
               height: 145,
               child: ListView.builder(
                 scrollDirection: Axis.horizontal,
-                itemBuilder: buildItem,
-                itemCount: imageFavorites.length,
+                // The strip owns horizontal drags, even if all its pictures fit.
+                physics: const AlwaysScrollableScrollPhysics(),
+                itemBuilder: (_, index) => buildItem(images[index]),
+                itemCount: images.length,
               ),
             ).paddingHorizontal(8),
             buildBottom(),
@@ -149,8 +162,17 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
     );
   }
 
-  Widget buildItem(BuildContext context, int index) {
-    var image = imageFavorites[index];
+  Widget buildItem(ImageFavorite image) {
+    return RemovableItem(
+      key: ValueKey(image),
+      controller: widget.removals,
+      item: image,
+      collapse: Axis.horizontal,
+      child: _thumbnail(image),
+    );
+  }
+
+  Widget _thumbnail(ImageFavorite image) {
     bool isSelected = widget.selectedImageFavorites[image] ?? false;
     int curPage = image.page;
     String pageText = curPage == firstPage
@@ -172,7 +194,6 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
       borderRadius: BorderRadius.circular(8),
       child: Container(
         width: 98,
-        height: 128,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(8),
           color: isSelected
@@ -182,21 +203,22 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
         padding: const EdgeInsets.symmetric(horizontal: 4),
         child: Column(
           children: [
-            Container(
-              height: 128,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
-                color: Theme.of(context).colorScheme.secondaryContainer,
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Hero(
-                tag: "${image.sourceKey}${image.ep}${image.page}",
-                child: AnimatedImage(
-                  image: ImageFavoritesProvider(image),
-                  width: 96,
-                  height: 128,
-                  fit: BoxFit.cover,
-                  filterQuality: FilterQuality.medium,
+            Expanded(
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  color: Theme.of(context).colorScheme.secondaryContainer,
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Hero(
+                  tag: image,
+                  child: AnimatedImage(
+                    image: ImageFavoritesProvider(image),
+                    width: 96,
+                    height: 128,
+                    fit: BoxFit.cover,
+                    filterQuality: FilterQuality.medium,
+                  ),
                 ),
               ),
             ),
@@ -212,7 +234,7 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
     ).paddingHorizontal(4);
   }
 
-  Widget buildTop() {
+  Widget buildTop(int count) {
     return Row(
       children: [
         Expanded(
@@ -234,7 +256,7 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
             borderRadius: BorderRadius.circular(8),
           ),
           child: Text(
-              "${imageFavorites.length}/${widget.imageFavoritesComic.maxPageFromEp}",
+              "$count/${widget.imageFavoritesComic.maxPageFromEp}",
               style: ts.s12),
         ),
       ],

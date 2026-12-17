@@ -1,5 +1,5 @@
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:photo_view/photo_view.dart';
@@ -23,6 +23,8 @@ import 'package:venera/utils/translations.dart';
 part "image_favorites_item.dart";
 
 part "image_favorites_photo_view.dart";
+
+part "image_favorites_statistics.dart";
 
 class ImageFavoritesPage extends StatefulWidget {
   const ImageFavoritesPage({super.key, this.initialKeyword});
@@ -60,10 +62,7 @@ class _ImageFavoritesPageState extends State<ImageFavoritesPage> {
     }
   }
 
-  void updateImageFavorites() async {
-    comics = searchMode
-        ? ImageFavoriteManager().search(keyword)
-        : ImageFavoriteManager().getAll();
+  void updateImageFavorites() {
     sortImageFavorites();
     update();
   }
@@ -123,8 +122,43 @@ class _ImageFavoritesPageState extends State<ImageFavoritesPage> {
   @override
   void dispose() {
     ImageFavoriteManager().removeListener(updateImageFavorites);
+    controller.dispose();
     scrollController.dispose();
+    _removals.dispose();
     super.dispose();
+  }
+
+  final _removals = RemovalController();
+
+  Future<void> _removeGroup(ImageFavoritesComic comic) async {
+    final images = comic.images.toList();
+    final confirmed = await confirmRemoval(
+      context,
+      'Remove all @count saved images for “@title”?'.tlParams({
+        'count': images.length,
+        'title': comic.title,
+      }),
+    );
+    if (confirmed && mounted) await _removeImages(images, group: true);
+  }
+
+  Future<void> _removeImages(Iterable<ImageFavorite> images, {bool group = false}) {
+    final selected = images.toSet();
+    final targets = <Object>{...selected};
+    for (final comic in comics) {
+      if (comic.images.every(selected.contains)) targets.add(comic);
+    }
+    return _removals.remove(targets, () {
+      _removals.remember(
+        ImageFavoriteManager().removeForUndo(selected, group: group),
+      );
+      if (mounted && multiSelectMode) {
+        setState(() {
+          multiSelectMode = false;
+          selectedImageFavorites.clear();
+        });
+      }
+    });
   }
 
   Widget buildMultiSelectMenu() {
@@ -132,19 +166,22 @@ class _ImageFavoritesPageState extends State<ImageFavoritesPage> {
       MenuEntry(
         icon: Icons.delete_outline,
         text: "Delete".tl,
-        onClick: () {
-          ImageFavoriteManager()
-              .deleteImageFavorite(selectedImageFavorites.keys);
-          setState(() {
-            multiSelectMode = false;
-            selectedImageFavorites.clear();
-          });
-        },
+        onClick: () => _removeImages(selectedImageFavorites.keys),
       )
     ]);
   }
 
   var scrollController = ScrollController();
+
+  Future<void> showStatistics() async {
+    final keyword = await showDialog<String>(
+      context: context,
+      builder: (_) => const _ImageFavoritesStatistics(),
+    );
+    if (mounted && keyword != null) {
+      context.to(() => ImageFavoritesPage(initialKeyword: keyword));
+    }
+  }
 
   void selectAll() {
     for (var c in comics) {
@@ -196,6 +233,11 @@ class _ImageFavoritesPageState extends State<ImageFavoritesPage> {
           SliverAppbar(
             title: Text("Image Favorites".tl),
             actions: [
+              IconButton(
+                tooltip: "Statistics".tl,
+                icon: const Icon(Icons.bar_chart_rounded),
+                onPressed: showStatistics,
+              ),
               Tooltip(
                 message: "Search".tl,
                 child: IconButton(
@@ -279,17 +321,28 @@ class _ImageFavoritesPageState extends State<ImageFavoritesPage> {
         SliverList(
           delegate: SliverChildBuilderDelegate(
             (context, index) {
-              return _ImageFavoritesItem(
-                imageFavoritesComic: comics[index],
-                selectedImageFavorites: selectedImageFavorites,
-                addSelected: addSelected,
-                multiSelectMode: multiSelectMode,
-                finalImageFavoritesComicList: comics,
+              final comic = comics[index];
+              return RemovableItem(
+                key: ValueKey(comic),
+                controller: _removals,
+                item: comic,
+                collapse: Axis.vertical,
+                onRemove: multiSelectMode ? null : () => _removeGroup(comic),
+                child: _ImageFavoritesItem(
+                  imageFavoritesComic: comic,
+                  selectedImageFavorites: selectedImageFavorites,
+                  addSelected: addSelected,
+                  multiSelectMode: multiSelectMode,
+                  removals: _removals,
+                  onRemoveGroup: () => _removeGroup(comic),
+                  onRemoveImages: _removeImages,
+                ),
               );
             },
             childCount: comics.length,
           ),
         ),
+        _removals.bottomGap,
         SliverPadding(padding: EdgeInsets.only(top: context.padding.bottom)),
       ],
     );
@@ -319,7 +372,10 @@ class _ImageFavoritesPageState extends State<ImageFavoritesPage> {
           updateImageFavorites();
         }
       },
-      child: body,
+      child: Scaffold(
+        floatingActionButton: RemovalUndoButton(_removals),
+        body: body,
+      ),
     );
   }
 
@@ -407,8 +463,10 @@ class _ImageFavoritesDialogState extends State<_ImageFavoritesDialog> {
               RadioGroup<ImageFavoriteSortType>(
                 groupValue: sortType,
                 onChanged: (v) {
+                  if (v == null || v == sortType) return;
+                  AppHaptics.select();
                   setState(() {
-                    sortType = v ?? sortType;
+                    sortType = v;
                   });
                 },
                 child: Column(

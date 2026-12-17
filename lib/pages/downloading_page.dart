@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/image_provider/cached_image.dart';
@@ -18,16 +18,11 @@ class _DownloadingPageState extends State<DownloadingPage> {
   DownloadTask? firstTask;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
+  void initState() {
+    super.initState();
     firstTask = LocalManager().downloadingTasks.firstOrNull;
     firstTask?.addListener(update);
-  }
-
-  @override
-  void initState() {
     LocalManager().addListener(update);
-    super.initState();
   }
 
   @override
@@ -44,7 +39,7 @@ class _DownloadingPageState extends State<DownloadingPage> {
       firstTask = currentFirstTask;
       firstTask?.addListener(update);
     }
-    if(mounted) {
+    if (mounted) {
       setState(() {});
     }
   }
@@ -71,67 +66,42 @@ class _DownloadingPageState extends State<DownloadingPage> {
   }
 
   Widget buildTop() {
-    int speed = 0;
-    if (LocalManager().downloadingTasks.isNotEmpty) {
-      speed = LocalManager().downloadingTasks.first.speed;
-    }
-    var first = LocalManager().downloadingTasks.firstOrNull;
+    final first = firstTask;
+    final resume = first?.isPaused == true || first?.isError == true;
+    final colors = context.colorScheme;
     return Container(
-      height: 48,
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(
-            color: context.colorScheme.outlineVariant,
-            width: 0.6,
-          ),
-        ),
+        color: colors.primaryContainer,
+        borderRadius: BorderRadius.circular(26),
       ),
-      child: Row(
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
         children: [
-          if (first?.isPaused == true)
-            Text(
-              "Paused".tl,
-              style: ts.s18.bold,
-            )
-          else if (first?.isError == true)
-            Text(
-              "Error".tl,
-              style: ts.s18.bold,
-            )
-          else
-            Text(
-              "${bytesToReadableString(speed)}/s",
-              style: ts.s18.bold,
+          Text(
+            first?.isError == true
+                ? "Error".tl
+                : first?.isPaused == true
+                ? "Paused".tl
+                : "${bytesToReadableString(first?.speed ?? 0)}/s",
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: colors.onPrimaryContainer,
             ),
-          const Spacer(),
-          if (first?.isPaused == true || first?.isError == true)
-            OutlinedButton(
-              child: Row(
-                children: [
-                  const Icon(Icons.play_arrow, size: 18),
-                  const SizedBox(width: 4),
-                  Text("Start".tl),
-                ],
+          ),
+          if (first != null)
+            FilledButton.icon(
+              icon: Icon(
+                resume ? Icons.play_arrow_rounded : Icons.pause_rounded,
               ),
-              onPressed: () {
-                first!.resume();
-              },
-            )
-          else if (first != null)
-            OutlinedButton(
-              child: Row(
-                children: [
-                  const Icon(Icons.pause, size: 18),
-                  const SizedBox(width: 4),
-                  Text("Pause".tl),
-                ],
-              ),
-              onPressed: () {
-                first.pause();
-              },
+              label: Text((resume ? "Start" : "Pause").tl),
+              onPressed: resume ? first.resume : first.pause,
             ),
         ],
-      ).paddingHorizontal(16),
+      ),
     );
   }
 }
@@ -178,15 +148,19 @@ class _DownloadTaskTileState extends State<_DownloadTaskTile> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 136,
-      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: context.colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(22),
+      ),
       child: Row(
         children: [
           Container(
-            width: 82,
-            height: double.infinity,
+            width: 72,
+            height: 100,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(15),
               color: context.colorScheme.primaryContainer,
             ),
             clipBehavior: Clip.antiAlias,
@@ -201,6 +175,7 @@ class _DownloadTaskTileState extends State<_DownloadTaskTile> {
           const SizedBox(width: 12),
           Expanded(
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
@@ -208,8 +183,9 @@ class _DownloadTaskTileState extends State<_DownloadTaskTile> {
                     Expanded(
                       child: Text(
                         widget.task.title,
-                        style: Theme.of(context).textTheme.bodyMedium,
+                        style: Theme.of(context).textTheme.titleSmall,
                         maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     MenuButton(
@@ -232,16 +208,26 @@ class _DownloadTaskTileState extends State<_DownloadTaskTile> {
                     ),
                   ],
                 ),
-                const Spacer(),
+                const SizedBox(height: 4),
                 if (!widget.task.isPaused || widget.task.isError)
                   Text(
                     widget.task.message,
-                    style: ts.s12,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: task.isError
+                          ? context.colorScheme.error
+                          : context.colorScheme.onSurfaceVariant,
+                    ),
                     maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 const SizedBox(height: 4),
                 LinearProgressIndicator(
-                  value: widget.task.progress,
+                  value: task.progress,
+                  minHeight: 8,
+                  borderRadius: BorderRadius.circular(12),
+                  color: task.isError
+                      ? context.colorScheme.error
+                      : context.colorScheme.primary,
                 ),
                 const SizedBox(height: 8),
               ],

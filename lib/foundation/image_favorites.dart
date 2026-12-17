@@ -348,12 +348,63 @@ class ImageFavoriteManager with ChangeNotifier {
     }
   }
 
-  void deleteImageFavorite(Iterable<ImageFavorite> imageFavoriteList) {
+  /// Preserve the saved pages, not a whole-book overwrite. During the undo
+  /// window the reader may add other pages to the very same chapter.
+  List<UndoAction> removeForUndo(Iterable<ImageFavorite> images, {bool group = false}) {
+    final books = <(String, String), ImageFavoritesComic>{};
+    final removed = <ImageFavorite>[];
+    for (final image in images) {
+      final key = (image.id, image.sourceKey);
+      final book = books[key] ?? find(image.id, image.sourceKey);
+      if (book == null) continue;
+      books[key] = book;
+      removed.add(image);
+    }
+    if (removed.isEmpty) return [];
+    deleteImageFavorite(removed, keepCache: true);
+
+    UndoAction action(List<ImageFavorite> pages) {
+      final first = pages.first;
+      final original = books[(first.id, first.sourceKey)]!;
+      return UndoAction(() {
+        final current = find(first.id, first.sourceKey) ?? ImageFavoritesComic(
+          original.id, [], original.title, original.sourceKey, original.tags,
+          original.translatedTags, original.time, original.author, original.other,
+          original.subTitle, original.maxPage,
+        );
+        for (final page in pages) {
+          var chapter = current.imageFavoritesEp.firstWhereOrNull((ep) => ep.ep == page.ep);
+          if (chapter == null) {
+            final old = original.imageFavoritesEp.firstWhereOrNull((ep) => ep.ep == page.ep);
+            if (old == null) continue;
+            chapter = ImageFavoritesEp(old.eid, old.ep, [], old.epName, old.maxPage);
+            current.imageFavoritesEp.add(chapter);
+          }
+          if (!chapter.imageFavorites.any((i) => i.page == page.page)) {
+            chapter.imageFavorites.add(page);
+          }
+        }
+        addOrUpdateOrDelete(current);
+      }, expire: () {
+        final kept = find(first.id, first.sourceKey)?.images.toSet() ?? {};
+        for (final page in pages) {
+          if (!kept.contains(page)) ImageFavoritesProvider.deleteFromCache(page);
+        }
+      });
+    }
+
+    if (group && books.length == 1) return [action(removed)];
+    return [for (final page in removed) action([page])];
+  }
+
+  void deleteImageFavorite(Iterable<ImageFavorite> imageFavoriteList, {bool keepCache = false}) {
     if (imageFavoriteList.isEmpty) {
       return;
     }
-    for (var i in imageFavoriteList) {
-      ImageFavoritesProvider.deleteFromCache(i);
+    if (!keepCache) {
+      for (final image in imageFavoriteList) {
+        ImageFavoritesProvider.deleteFromCache(image);
+      }
     }
     var comics = <ImageFavoritesComic>{};
     for (var i in imageFavoriteList) {
@@ -379,6 +430,12 @@ class ImageFavoriteManager with ChangeNotifier {
     }
     notifyListeners();
   }
+
+  // The shortcut counts individual pictures, not books or chapter groups.
+  int get imageCount => _db.select(r"""
+    SELECT coalesce(sum(json_array_length(ep.value, '$.imageFavorites')), 0)
+    FROM image_favorites, json_each(image_favorites.image_favorites_ep) AS ep
+  """).first[0] as int;
 
   int get length {
     var res = _db.select("select count(*) from image_favorites;");

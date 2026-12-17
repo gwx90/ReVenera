@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
-import 'dart:math';
 import 'dart:ffi' as ffi;
 
 import 'package:flutter/foundation.dart';
@@ -13,6 +12,7 @@ import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/image_provider/image_favorites_provider.dart';
 import 'package:venera/foundation/log.dart';
+import 'package:venera/foundation/undo_action.dart';
 import 'package:venera/utils/channel.dart';
 import 'package:venera/utils/ext.dart';
 import 'package:venera/utils/translations.dart';
@@ -277,9 +277,14 @@ class HistoryManager with ChangeNotifier {
     notifyListeners();
   }
 
-  /// add history. if exists, update time.
-  ///
-  /// This function would be called when user start reading.
+  /// IDs are primary keys even when two sources use the same comic ID.
+  void restoreIfAbsent(History entry) {
+    if (_db.select('SELECT 1 FROM history WHERE id = ?', [entry.id]).isEmpty) {
+      addHistory(entry);
+    }
+  }
+
+  /// Save or update progress when the user starts reading.
   void addHistory(History newItem) {
     _db.execute(_insertHistorySql, [
       newItem.id,
@@ -390,14 +395,9 @@ void clearUnfavoritedHistory() {
     return res.map((element) => History.fromRow(element)).toList();
   }
 
-  /// 获取最近阅读的漫画
-  List<History> getRecent() {
-    var res = _db.select("""
-      select * from history
-      order by time DESC
-      limit 20;
-    """);
-    return res.map((element) => History.fromRow(element)).toList();
+  History? get latest {
+    final rows = _db.select('SELECT * FROM history ORDER BY time DESC, rowid DESC LIMIT 1');
+    return rows.isEmpty ? null : History.fromRow(rows.first);
   }
 
   /// 获取历史记录的数量

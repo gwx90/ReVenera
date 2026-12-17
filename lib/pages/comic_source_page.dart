@@ -1,103 +1,94 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;
-import 'package:flutter/material.dart';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
+import 'package:venera/foundation/comic_source/catalog.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/network/app_dio.dart';
 import 'package:venera/network/cookie_jar.dart';
 import 'package:venera/pages/webview.dart';
-import 'package:venera/utils/ext.dart';
 import 'package:venera/utils/io.dart';
 import 'package:venera/utils/translations.dart';
+
+extension on BuiltInCatalog {
+  String get title => switch (this) {
+    BuiltInCatalog.original => 'Venera Original'.tl,
+    BuiltInCatalog.community => 'Community'.tl,
+  };
+}
+
+Future<String> _getText(String url) async {
+  final result = await AppDio().get<String>(
+    url,
+    options: Options(
+      responseType: ResponseType.plain,
+      headers: {'cache-time': 'no'},
+    ),
+  );
+  if (result.statusCode != 200 || result.data == null) {
+    throw const FormatException('Empty response');
+  }
+  return result.data!;
+}
+
+Future<String> _downloadScript(String url) async {
+  sourceFileName(url);
+  try {
+    return await _getText(url);
+  } on DioException {
+    final mirror = officialScriptMirror(url);
+    if (mirror == null) rethrow;
+    return _getText(mirror);
+  }
+}
 
 class ComicSourcePage extends StatelessWidget {
   const ComicSourcePage({super.key});
 
   static Future<void> update(
-    ComicSource source, [
+    ComicSource source, {
+    SourceEntry? entry,
     bool showLoading = true,
-  ]) async {
-    if (!source.url.isURL) {
-      if (showLoading) {
-        App.rootContext.showMessage(message: "Invalid url config");
-        return;
-      } else {
-        throw Exception("Invalid url config");
-      }
-    }
-    ComicSourceManager().remove(source.key);
-    bool cancel = false;
-    LoadingDialogController? controller;
-    if (showLoading) {
-      controller = showLoadingDialog(
-        App.rootContext,
-        onCancel: () => cancel = true,
-        barrierDismissible: false,
-      );
-    }
+  }) async {
+    final controller = showLoading
+        ? showLoadingDialog(App.rootContext, barrierDismissible: false)
+        : null;
     try {
-      var res = await AppDio().get<String>(
-        source.url,
-        options: Options(
-          responseType: ResponseType.plain,
-          headers: {"cache-time": "no"},
-        ),
-      );
-      if (cancel) return;
+      final js = await _downloadScript(entry?.url ?? source.url);
+      if (controller?.closed == true) return;
       controller?.close();
-      await ComicSourceParser().parse(res.data!, source.filePath);
-      await io.File(source.filePath).writeAsString(res.data!);
-      if (ComicSourceManager().availableUpdates.containsKey(source.key)) {
-        ComicSourceManager().availableUpdates.remove(source.key);
-      }
+      await ComicSourceManager().replace(source, js, entry);
+      if (showLoading) App.forceRebuild();
     } catch (e) {
-      if (cancel) return;
-      if (showLoading) {
-        App.rootContext.showMessage(message: e.toString());
-      } else {
-        rethrow;
-      }
-    }
-    await ComicSourceManager().reload();
-    if (showLoading) {
-      App.forceRebuild();
+      if (!showLoading) rethrow;
+      if (controller?.closed == true && e is DioException) return;
+      App.rootContext.showMessage(message: e.toString());
+    } finally {
+      controller?.close();
     }
   }
 
   static Future<int> checkComicSourceUpdate() async {
-    if (ComicSource.all().isEmpty) {
-      return 0;
-    }
-    var dio = AppDio();
-    var res = await dio.get<String>(appdata.settings['comicSourceListUrl']);
-    if (res.statusCode != 200) {
+    if (ComicSource.isEmpty) return 0;
+    try {
+      final url = appdata.settings.activeCatalog;
+      final entries = await loadSourceCatalog(url, _getText);
+      if (url != appdata.settings.activeCatalog) return -1;
+      final manager = ComicSourceManager();
+      manager.updateAvailableUpdates(entries);
+      return manager.availableUpdates.length;
+    } catch (e) {
+      Log.error('Check comic sources', e.toString());
       return -1;
     }
-    var list = jsonDecode(res.data!) as List;
-    var versions = <String, String>{};
-    for (var source in list) {
-      versions[source['key']] = source['version'];
-    }
-    var shouldUpdate = <String>[];
-    for (var source in ComicSource.all()) {
-      if (versions.containsKey(source.key) &&
-          compareSemVer(versions[source.key]!, source.version)) {
-        shouldUpdate.add(source.key);
-      }
-    }
-    if (shouldUpdate.isNotEmpty) {
-      var updates = <String, String>{};
-      for (var key in shouldUpdate) {
-        updates[key] = versions[key]!;
-      }
-      ComicSourceManager().updateAvailableUpdates(updates);
-    }
-    return shouldUpdate.length;
   }
 
   @override
@@ -115,6 +106,7 @@ class _Body extends StatefulWidget {
 
 class _BodyState extends State<_Body> {
   var url = "";
+  bool choosingFile = false;
 
   void updateUI() {
     setState(() {});
@@ -123,13 +115,13 @@ class _BodyState extends State<_Body> {
   @override
   void initState() {
     super.initState();
-    ComicSourceManager().addListener(updateUI);
+    ComicSourceManager().changes.addListener(updateUI);
   }
 
   @override
   void dispose() {
     super.dispose();
-    ComicSourceManager().removeListener(updateUI);
+    ComicSourceManager().changes.removeListener(updateUI);
   }
 
   @override
@@ -138,6 +130,16 @@ class _BodyState extends State<_Body> {
       slivers: [
         SliverAppbar(title: Text('Comic Source'.tl), style: AppbarStyle.shadow),
         buildCard(context),
+        if (!ComicSource.isEmpty)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: _CheckUpdatesButton(),
+              ),
+            ),
+          ),
         for (var source in ComicSource.all())
           _SliverComicSource(
             key: ValueKey(source.key),
@@ -203,312 +205,482 @@ class _BodyState extends State<_Body> {
     );
   }
 
-  void update(ComicSource source, [bool showLoading = true]) {
-    ComicSourcePage.update(source, showLoading);
+  Future<void> update(ComicSource source) async {
+    final entry = ComicSourceManager().availableUpdates[source.key];
+    if (entry != null && entry.url != source.url) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Update'.tl),
+          content: Text(
+            '${entry.name}  ${source.version} → ${entry.version}\n\n${entry.url}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => context.pop(false),
+              child: Text('Cancel'.tl),
+            ),
+            FilledButton(
+              onPressed: () => context.pop(true),
+              child: Text('Update'.tl),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    await ComicSourcePage.update(source, entry: entry);
   }
 
-  Widget buildCard(BuildContext context) {
-    return SliverToBoxAdapter(
-      child: SizedBox(
-        width: double.infinity,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: Text("Add comic source".tl),
-              leading: const Icon(Icons.dashboard_customize),
+  void openCatalog(String address) {
+    showPopUpWidget(
+      context,
+      ComicSourceList(
+        initialCatalog: address,
+        onAdd: (entry) => handleAddSource(entry.url, entry: entry),
+        onUpdate: update,
+      ),
+    );
+  }
+
+  Widget catalogRow(BuiltInCatalog? catalog, String address, bool selected) {
+    final colors = context.colorScheme;
+    final ink = selected ? colors.onPrimaryContainer : colors.onSurface;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: PressFeedback(
+        child: Material(
+          color: selected
+              ? colors.primaryContainer
+              : colors.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(20),
+          clipBehavior: Clip.antiAlias,
+          child: ListTile(
+            selected: selected,
+            selectedColor: ink,
+            textColor: ink,
+            leading: Icon(switch (catalog) {
+              BuiltInCatalog.original => Icons.library_books_rounded,
+              BuiltInCatalog.community => Icons.groups_rounded,
+              null => Icons.link_rounded,
+            }, color: selected ? ink : colors.primary),
+            title: Text(catalog?.title ?? 'Custom catalog'.tl),
+            subtitle: Text(
+              catalog?.owner ?? (Uri.tryParse(address)?.host ?? ''),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-            TextField(
-              decoration: InputDecoration(
-                hintText: "URL",
-                border: const UnderlineInputBorder(),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                suffix: IconButton(
-                  onPressed: () => handleAddSource(url),
-                  icon: const Icon(Icons.check),
-                ),
-              ),
-              onChanged: (value) {
-                url = value;
-              },
-              onSubmitted: handleAddSource,
-            ).paddingHorizontal(16).paddingBottom(8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                FilledButton.tonalIcon(
-                  icon: Icon(Icons.article_outlined),
-                  label: Text("Comic Source list".tl),
-                  onPressed: () {
-                    showPopUpWidget(
-                      App.rootContext,
-                      _ComicSourceList(handleAddSource),
-                    );
-                  },
-                ),
-                FilledButton.tonalIcon(
-                  icon: Icon(Icons.file_open_outlined),
-                  label: Text("Use a config file".tl),
-                  onPressed: _selectFile,
-                ),
-                FilledButton.tonalIcon(
-                  icon: Icon(Icons.help_outline),
-                  label: Text("Help".tl),
-                  onPressed: help,
-                ),
-                _CheckUpdatesButton(),
-              ],
-            ).paddingHorizontal(12).paddingVertical(8),
-            const SizedBox(height: 8),
-          ],
+            trailing: Icon(
+              selected
+                  ? Icons.check_circle_rounded
+                  : Icons.chevron_right_rounded,
+              color: selected ? ink : colors.onSurfaceVariant,
+            ),
+            onTap: () => openCatalog(address),
+          ),
         ),
       ),
     );
   }
 
-  void _selectFile() async {
-    final file = await selectFile(ext: ["js"]);
-    if (file == null) return;
+  Widget buildCard(BuildContext context) {
+    final colors = context.colorScheme;
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+        child: Material(
+          color: colors.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(28),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Comic Source list'.tl,
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Help'.tl,
+                      icon: const Icon(Icons.help_outline_rounded),
+                      onPressed: help,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ListenableBuilder(
+                  listenable: appdata.settings,
+                  builder: (context, _) {
+                    final selected = BuiltInCatalog.forUrl(
+                      appdata.settings.activeCatalog,
+                    );
+                    final custom = appdata.settings.customCatalog;
+                    return Column(
+                      children: [
+                        for (final catalog in BuiltInCatalog.values)
+                          catalogRow(catalog, catalog.url, catalog == selected),
+                        if (custom != null)
+                          catalogRow(null, custom, selected == null),
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      'Add comic source'.tl,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    PressFeedback(
+                      scale: .94,
+                      child: FilledButton.tonalIcon(
+                        icon: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 160),
+                          child: choosingFile
+                              ? const ExpressiveLoadingIndicator(size: 18)
+                              : const Icon(Icons.file_open_outlined),
+                        ),
+                        label: Text('Use a config file'.tl),
+                        onPressed: choosingFile ? null : _selectFile,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  keyboardType: TextInputType.url,
+                  autocorrect: false,
+                  decoration: InputDecoration(
+                    hintText: 'https://…/source.js',
+                    prefixIcon: const Icon(Icons.link_rounded),
+                    suffixIcon: PressFeedback(
+                      scale: .88,
+                      child: IconButton(
+                        tooltip: 'Add'.tl,
+                        onPressed: () => handleAddSource(url),
+                        icon: const Icon(Icons.add_rounded),
+                      ),
+                    ),
+                  ),
+                  onChanged: (value) => url = value,
+                  onSubmitted: handleAddSource,
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Only install scripts from sources you trust.'.tl,
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: colors.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _selectFile() async {
+    if (choosingFile) return;
+    setState(() => choosingFile = true);
     try {
+      final file = await selectFile(ext: ["js"]);
+      if (file == null || !mounted) return;
       var fileName = file.name;
       var bytes = await file.readAsBytes();
       var content = utf8.decode(bytes);
-      await addSource(content, fileName);
+      if (mounted) await addSource(content, fileName);
     } catch (e, s) {
       App.rootContext.showMessage(message: e.toString());
       Log.error("Add comic source", "$e\n$s");
+    } finally {
+      if (mounted) setState(() => choosingFile = false);
     }
   }
 
   void help() {
-    launchUrlString(
-      "https://github.com/venera-app/venera/blob/master/doc/comic_source.md",
-    );
+    launchUrlString("${App.repository}/blob/master/doc/comic_source.md");
   }
 
-  Future<void> handleAddSource(String url) async {
-    if (url.isEmpty) {
-      return;
-    }
-    var splits = url.split("/");
-    splits.removeWhere((element) => element == "");
-    var fileName = splits.last;
-    bool cancel = false;
-    var controller = showLoadingDialog(
+  Future<void> handleAddSource(String url, {SourceEntry? entry}) async {
+    url = url.trim();
+    if (url.isEmpty) return;
+    final controller = showLoadingDialog(
       App.rootContext,
-      onCancel: () => cancel = true,
       barrierDismissible: false,
     );
     try {
-      var res = await AppDio().get<String>(
-        url,
-        options: Options(
-          responseType: ResponseType.plain,
-          headers: {"cache-time": "no"},
-        ),
-      );
-      if (cancel) return;
+      final fileName = sourceFileName(url);
+      final js = await _downloadScript(url);
+      if (controller.closed || !mounted) return;
       controller.close();
-      await addSource(res.data!, fileName);
+      await addSource(js, fileName, entry: entry);
     } catch (e, s) {
-      if (cancel) return;
-      context.showMessage(message: e.toString());
-      Log.error("Add comic source", "$e\n$s");
+      if (controller.closed && e is DioException) return;
+      App.rootContext.showMessage(message: e.toString());
+      Log.error('Add comic source', '$e\n$s');
+    } finally {
+      controller.close();
     }
   }
 
-  Future<void> addSource(String js, String fileName) async {
-    var comicSource = await ComicSourceParser().createAndParse(js, fileName);
-    ComicSourceManager().add(comicSource);
-    _addAllPagesWithComicSource(comicSource);
-    appdata.saveData();
+  Future<void> addSource(
+    String js,
+    String fileName, {
+    SourceEntry? entry,
+  }) async {
+    final source = await ComicSourceParser().createAndParse(
+      js,
+      fileName,
+      entry: entry,
+    );
+    ComicSourceManager().add(source);
+    _addAllPagesWithComicSource(source);
     App.forceRebuild();
   }
 }
 
-class _ComicSourceList extends StatefulWidget {
-  const _ComicSourceList(this.onAdd);
+class ComicSourceList extends StatefulWidget {
+  const ComicSourceList({
+    super.key,
+    required this.onAdd,
+    required this.onUpdate,
+    this.initialCatalog,
+    this.fetch = _getText,
+  });
 
-  final Future<void> Function(String) onAdd;
+  final String? initialCatalog;
+  final Future<String> Function(String url) fetch;
+
+  final Future<void> Function(ComicSource) onUpdate;
+
+  final Future<void> Function(SourceEntry) onAdd;
 
   @override
-  State<_ComicSourceList> createState() => _ComicSourceListState();
+  State<ComicSourceList> createState() => _ComicSourceListState();
 }
 
-class _ComicSourceListState extends State<_ComicSourceList> {
-  List? json;
-  bool changed = false;
-  var controller = TextEditingController();
+class _ComicSourceListState extends State<ComicSourceList> {
+  late final controller = TextEditingController(
+    text: widget.initialCatalog ?? appdata.settings.activeCatalog,
+  );
+  final search = TextEditingController();
+  List<SourceEntry>? entries;
+  String? error;
+  int request = 0;
 
-  void load() async {
-    if (json != null) {
-      setState(() {
-        json = null;
-      });
-    }
-    if (controller.text.isEmpty) {
-      setState(() {
-        json = [];
-      });
-      return;
-    }
-    var dio = AppDio();
+  Future<void> showBundled(BuiltInCatalog catalog, int id) async {
     try {
-      var res = await dio.get<String>(controller.text);
-      if (res.statusCode != 200) {
-        throw "error";
-      }
-      if (mounted) {
-        setState(() {
-          json = jsonDecode(res.data!);
-        });
-      }
+      final json = await rootBundle.loadString(catalog.asset);
+      if (!mounted || id != request || entries != null) return;
+      final list = parseSourceCatalog(catalog.url, json);
+      setState(() => entries = list);
     } catch (e) {
-      context.showMessage(message: "Network error".tl);
-      if (mounted) {
-        setState(() {
-          json = [];
-        });
+      Log.error('Bundled catalog', e.toString());
+    }
+  }
+
+  Future<void> load([String? preset]) async {
+    if (preset != null) controller.text = preset;
+    final address = controller.text.trim();
+    final id = ++request;
+    setState(() {
+      entries = null;
+      error = null;
+    });
+    final catalog = BuiltInCatalog.forUrl(address);
+    if (catalog != null) unawaited(showBundled(catalog, id));
+    try {
+      final items = await loadSourceCatalog(address, widget.fetch);
+      if (!mounted || id != request) return;
+      if (address != appdata.settings.activeCatalog) {
+        appdata.settings.selectCatalog(address);
+        appdata.saveData();
       }
+      ComicSourceManager().updateAvailableUpdates(items);
+      setState(() => entries = items);
+    } catch (e) {
+      if (!mounted || id != request) return;
+      setState(() {
+        error = e is FormatException
+            ? 'Invalid source list'.tl
+            : 'Network error'.tl;
+      });
     }
   }
 
   @override
   void initState() {
     super.initState();
-    controller.text = appdata.settings['comicSourceListUrl'];
     load();
   }
 
   @override
   void dispose() {
+    controller.dispose();
+    search.dispose();
     super.dispose();
-    if (changed) {
-      appdata.settings['comicSourceListUrl'] = controller.text;
-      appdata.saveData();
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return PopUpWidgetScaffold(title: "Comic Source".tl, body: buildBody());
-  }
-
-  Widget buildBody() {
-    var currentKey = ComicSource.all().map((e) => e.key).toList();
-
-    return ListView.builder(
-      itemCount: (json?.length ?? 1) + 1,
-      itemBuilder: (context, index) {
-        if (index == 0) {
-          return Container(
-            margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            decoration: BoxDecoration(
-              border: Border.all(
-                color: Theme.of(context).colorScheme.outlineVariant,
-                width: 0.6,
-              ),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    final colors = context.colorScheme;
+    final updates = ComicSourceManager().availableUpdates;
+    final query = search.text.trim().toLowerCase();
+    final items = entries
+        ?.where(
+          (e) => '${e.name} ${e.key} ${e.description ?? ''}'
+              .toLowerCase()
+              .contains(query),
+        )
+        .toList();
+    final current = controller.text.trim();
+    return PopUpWidgetScaffold(
+      title: 'Comic Source list'.tl,
+      body: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+        itemCount: 1 + (items == null || items.isEmpty ? 1 : items.length),
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                ListTile(
-                  leading: Icon(Icons.source_outlined),
-                  title: Text("Repo URL".tl),
-                ),
-                TextField(
-                  controller: controller,
-                  decoration: InputDecoration(
-                    hintText: "URL",
-                    border: const UnderlineInputBorder(),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                  ),
-                  onChanged: (value) {
-                    changed = true;
-                  },
-                ).paddingHorizontal(16).paddingBottom(8),
-                Text(
-                  "The URL should point to a 'index.json' file".tl,
-                ).paddingLeft(16),
-                Text(
-                  "Do not report any issues related to sources to App repo.".tl,
-                ).paddingLeft(16),
-                const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                Wrap(
+                  spacing: 8,
                   children: [
-                    TextButton(
-                      onPressed: () {
-                        launchUrlString(
-                          "https://github.com/venera-app/venera/blob/master/doc/comic_source.md",
-                        );
-                      },
-                      child: Text("Help".tl),
+                    for (final catalog in BuiltInCatalog.values)
+                      ChoiceChip(
+                        label: Text(catalog.title),
+                        selected: BuiltInCatalog.forUrl(current) == catalog,
+                        onSelected: (_) => load(catalog.url),
+                      ),
+                    IconButton(
+                      tooltip: 'Help'.tl,
+                      onPressed: () => launchUrlString(
+                        '${App.repository}/blob/master/doc/comic_source.md',
+                      ),
+                      icon: const Icon(Icons.help_outline_rounded),
                     ),
-                    FilledButton.tonal(
-                      onPressed: load,
-                      child: Text("Refresh".tl),
-                    ),
-                    const SizedBox(width: 16),
                   ],
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: controller,
+                  keyboardType: TextInputType.url,
+                  autocorrect: false,
+                  decoration: InputDecoration(
+                    labelText: 'Repo URL'.tl,
+                    hintText: 'https://…/index.json',
+                    suffixIcon: ExpressiveRefreshButton(onPressed: load),
+                  ),
+                  onChanged: (_) => setState(() {
+                    request++;
+                    entries = [];
+                    error = null;
+                  }),
+                  onSubmitted: (_) => load(),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 10,
+                  ),
+                  child: Text(
+                    'Only install scripts from sources you trust.'.tl,
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colors.onSurfaceVariant),
+                  ),
+                ),
+                TextField(
+                  controller: search,
+                  decoration: InputDecoration(
+                    hintText: 'Search'.tl,
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    suffixText: items == null ? null : '${items.length}',
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+                const SizedBox(height: 12),
+                if (error != null)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          entries == null
+                              ? error!
+                              : 'Showing the bundled catalog. Connect to install sources.'
+                                    .tl,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                      TextButton(onPressed: load, child: Text('Retry'.tl)),
+                    ],
+                  ),
               ],
+            );
+          }
+          if (items == null) {
+            if (error != null) return const SizedBox.shrink();
+            return const Center(child: ExpressiveLoadingIndicator());
+          }
+          if (items.isEmpty) {
+            if (current != appdata.settings.activeCatalog && entries!.isEmpty) {
+              return Center(
+                child: FilledButton(onPressed: load, child: Text('Refresh'.tl)),
+              );
+            }
+            return Center(child: Text('No search results found'.tl));
+          }
+          final item = items[index - 1];
+          final installed = ComicSource.find(item.key);
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Material(
+              color: colors.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(18),
+              child: ListTile(
+                title: Text(
+                  item.name,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                subtitle: Text(
+                  [
+                    item.version,
+                    if (item.description != null) item.description!,
+                  ].join('\n'),
+                ),
+                trailing:
+                    installed != null && updates[item.key]?.url != item.url
+                    ? Icon(Icons.check_circle_rounded, color: colors.primary)
+                    : PressFeedback(
+                        scale: .94,
+                        child: FilledButton.tonal(
+                          onPressed: () async {
+                            if (installed == null) {
+                              await widget.onAdd(item);
+                            } else {
+                              await widget.onUpdate(installed);
+                            }
+                            if (mounted) setState(() {});
+                          },
+                          child: Text(
+                            installed == null ? 'Add'.tl : 'Update'.tl,
+                          ),
+                        ),
+                      ),
+              ),
             ),
           );
-        }
-
-        if (index == 1 && json == null) {
-          return Center(
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-            ).fixWidth(24).fixHeight(24),
-          );
-        }
-
-        index--;
-
-        var key = json![index]["key"];
-        var action = currentKey.contains(key)
-            ? const Icon(Icons.check, size: 20).paddingRight(8)
-            : Button.filled(
-                child: Text("Add".tl),
-                onPressed: () async {
-                  var fileName = json![index]["fileName"];
-                  var url = json![index]["url"];
-                  if (url == null || !(url.toString()).isURL) {
-                    var listUrl =
-                        appdata.settings['comicSourceListUrl'] as String;
-                    if (listUrl
-                        .replaceFirst("https://", "")
-                        .replaceFirst("http://", "")
-                        .contains("/")) {
-                      url =
-                          listUrl.substring(0, listUrl.lastIndexOf("/") + 1) +
-                          fileName;
-                    } else {
-                      url = '$listUrl/$fileName';
-                    }
-                  }
-                  await widget.onAdd(url);
-                  setState(() {});
-                },
-              ).fixHeight(32);
-
-        var description = json![index]["version"];
-        if (json![index]["description"] != null) {
-          description = "$description\n${json![index]["description"]}";
-        }
-
-        return ListTile(
-          title: Text(json![index]["name"]),
-          subtitle: Text(description),
-          trailing: action,
-        );
-      },
+        },
+      ),
     );
   }
 }
@@ -649,7 +821,8 @@ class _CheckUpdatesButtonState extends State<_CheckUpdatesButton> {
     setState(() {
       isLoading = true;
     });
-    var count = await ComicSourcePage.checkComicSourceUpdate();
+    final count = await ComicSourcePage.checkComicSourceUpdate();
+    if (!mounted) return;
     if (count == -1) {
       context.showMessage(message: "Network error".tl);
     } else if (count == 0) {
@@ -663,11 +836,14 @@ class _CheckUpdatesButtonState extends State<_CheckUpdatesButton> {
   }
 
   void showUpdateDialog() async {
-    var text = ComicSourceManager().availableUpdates.entries
-        .map((e) {
-          return "${ComicSource.find(e.key)!.name}: ${e.value}";
+    final updates = ComicSourceManager().availableUpdates;
+    final text = updates.values
+        .map((entry) {
+          final previous = ComicSource.find(entry.key)!;
+          final origin = entry.url == previous.url ? '' : '\n${entry.url}';
+          return '${previous.name}  ${previous.version} → ${entry.version}$origin';
         })
-        .join("\n");
+        .join('\n\n');
     bool doUpdate = false;
     await showDialog(
       context: App.rootContext,
@@ -687,41 +863,48 @@ class _CheckUpdatesButtonState extends State<_CheckUpdatesButton> {
         );
       },
     );
-    if (doUpdate) {
+    if (doUpdate && mounted) {
       var loadingController = showLoadingDialog(
         context,
         message: "Updating".tl,
         withProgress: true,
       );
-      int current = 0;
-      int total = ComicSourceManager().availableUpdates.length;
-      try {
-        var shouldUpdate = ComicSourceManager().availableUpdates.keys.toList();
-        for (var key in shouldUpdate) {
-          var source = ComicSource.find(key)!;
-          await ComicSourcePage.update(source, false);
-          current++;
-          loadingController.setProgress(current / total);
+      var current = 0;
+      final failures = <String>[];
+      for (final entry in updates.values) {
+        if (loadingController.closed) break;
+        final source = ComicSource.find(entry.key);
+        if (source == null) continue;
+        try {
+          await ComicSourcePage.update(
+            source,
+            entry: entry,
+            showLoading: false,
+          );
+        } catch (e) {
+          failures.add('${source.name} · $e');
         }
-      } catch (e) {
-        context.showMessage(message: e.toString());
+        loadingController.setProgress(++current / updates.length);
       }
       loadingController.close();
+      App.forceRebuild();
+      if (failures.isNotEmpty && mounted) {
+        showDialogMessage(context, 'Error'.tl, failures.join('\n'));
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return FilledButton.tonalIcon(
-      icon: isLoading
-          ? SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : Icon(Icons.update),
-      label: Text("Check updates".tl),
-      onPressed: check,
+    return PressFeedback(
+      scale: .94,
+      child: FilledButton.tonalIcon(
+        icon: isLoading
+            ? const ExpressiveLoadingIndicator(size: 18)
+            : const Icon(Icons.update),
+        label: Text("Check updates".tl),
+        onPressed: isLoading ? null : check,
+      ),
     );
   }
 }
@@ -767,11 +950,13 @@ class _CallbackSettingState extends State<_CallbackSetting> {
   Widget build(BuildContext context) {
     return ListTile(
       title: Text(title.ts(widget.sourceKey)),
-      trailing: Button.normal(
-        onPressed: onClick,
-        isLoading: isLoading,
-        child: Text(buttonText.ts(widget.sourceKey)),
-      ).fixHeight(32),
+      trailing: FilledButton.tonal(
+        style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+        onPressed: isLoading ? null : onClick,
+        child: isLoading
+            ? const ExpressiveLoadingIndicator(size: 20)
+            : Text(buttonText.ts(widget.sourceKey)),
+      ),
     );
   }
 }
@@ -800,106 +985,99 @@ class _SliverComicSourceState extends State<_SliverComicSource> {
 
   @override
   Widget build(BuildContext context) {
-    var newVersion = ComicSourceManager().availableUpdates[source.key];
-    bool hasUpdate =
-        newVersion != null && compareSemVer(newVersion, source.version);
-
-    return SliverMainAxisGroup(
-      slivers: [
-        SliverPadding(padding: const EdgeInsets.only(top: 16)),
-        SliverToBoxAdapter(
-          child: ListTile(
-            title: Row(
-              children: [
-                Text(source.name, style: ts.s18),
-                const SizedBox(width: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: context.colorScheme.surfaceContainer,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    source.version,
-                    style: const TextStyle(fontSize: 13),
+    final update = ComicSourceManager().availableUpdates[source.key];
+    final colors = context.colorScheme;
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+        child: Material(
+          color: colors.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(24),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              ListTile(
+                contentPadding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
+                title: Text(
+                  source.name,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                subtitle: Text(
+                  update == null
+                      ? source.version
+                      : '${source.version} → ${update.version}',
+                  style: TextStyle(
+                    color: update == null
+                        ? colors.onSurfaceVariant
+                        : colors.primary,
                   ),
                 ),
-                if (hasUpdate)
-                  Tooltip(
-                    message: newVersion,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: context.colorScheme.primaryContainer,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        "New Version".tl,
-                        style: const TextStyle(fontSize: 13),
-                      ),
-                    ),
-                  ).paddingLeft(4),
-              ],
-            ),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Tooltip(
-                  message: "Edit".tl,
-                  child: IconButton(
-                    onPressed: () => widget.edit(source),
-                    icon: const Icon(Icons.edit_note),
-                  ),
-                ),
-                Tooltip(
-                  message: "Update".tl,
-                  child: IconButton(
-                    onPressed: () => widget.update(source),
-                    icon: const Icon(Icons.update),
-                  ),
-                ),
-                Tooltip(
-                  message: "Delete".tl,
-                  child: IconButton(
-                    onPressed: () => widget.delete(source),
-                    icon: const Icon(Icons.delete),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: Container(
-            margin: const EdgeInsets.symmetric(horizontal: 8),
-            decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: context.colorScheme.outlineVariant,
-                  width: 0.6,
-                ),
+                trailing: _actions(update != null),
               ),
-            ),
+              ...buildSourceSettings(),
+              ..._buildAccount(),
+            ],
           ),
         ),
-        SliverToBoxAdapter(
-          child: Column(children: buildSourceSettings().toList()),
-        ),
-        SliverToBoxAdapter(child: Column(children: _buildAccount().toList())),
-      ],
+      ),
+    );
+  }
+
+  Widget _actions(bool hasUpdate) {
+    final updateButton = IconButton.filledTonal(
+      tooltip: 'Update'.tl,
+      onPressed: () => widget.update(source),
+      icon: Icon(hasUpdate ? Icons.downloading_rounded : Icons.update_rounded),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 560;
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!compact)
+              IconButton(
+                tooltip: 'Edit'.tl,
+                onPressed: () => widget.edit(source),
+                icon: const Icon(Icons.edit_note_rounded),
+              ),
+            if (!compact || hasUpdate) updateButton,
+            if (compact)
+              PopupMenuButton<VoidCallback>(
+                icon: const Icon(Icons.more_vert_rounded),
+                onSelected: (action) => action(),
+                itemBuilder: (_) => [
+                  if (!hasUpdate)
+                    PopupMenuItem(
+                      value: () => widget.update(source),
+                      child: Text('Update'.tl),
+                    ),
+                  PopupMenuItem(
+                    value: () => widget.edit(source),
+                    child: Text('Edit'.tl),
+                  ),
+                  PopupMenuItem(
+                    value: () => widget.delete(source),
+                    child: Text('Delete'.tl),
+                  ),
+                ],
+              )
+            else
+              IconButton(
+                tooltip: 'Delete'.tl,
+                onPressed: () => widget.delete(source),
+                icon: const Icon(Icons.delete_outline_rounded),
+              ),
+          ],
+        );
+      },
     );
   }
 
   Iterable<Widget> buildSourceSettings() sync* {
     // Try to get dynamic settings first (for getters), fall back to cached settings
     var settingsMap = source.getSettingsDynamic() ?? source.settings;
-    
+
     if (settingsMap == null) {
       return;
     } else if (source.data['settings'] == null) {
@@ -950,6 +1128,7 @@ class _SliverComicSourceState extends State<_SliverComicSource> {
             trailing: Switch(
               value: current,
               onChanged: (v) {
+                AppHaptics.select();
                 source.data['settings'][key] = v;
                 source.saveData();
                 setState(() {});
@@ -1050,11 +1229,8 @@ class _SliverComicSourceState extends State<_SliverComicSource> {
             });
           },
           trailing: loading
-              ? const SizedBox.square(
-                  dimension: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.refresh),
+              ? const ExpressiveLoadingIndicator(size: 24)
+              : const Icon(Icons.refresh_rounded),
         );
       }
       yield ListTile(
@@ -1153,10 +1329,11 @@ class _LoginPageState extends State<_LoginPage> {
                     ],
                   )
                 else
-                  Button.filled(
-                    isLoading: loading,
-                    onPressed: login,
-                    child: Text("Continue".tl),
+                  FilledButton(
+                    onPressed: loading ? null : login,
+                    child: loading
+                        ? const ExpressiveLoadingIndicator(size: 20)
+                        : Text("Continue".tl),
                   ),
                 const SizedBox(height: 24),
                 if (widget.config.loginWebsite != null)

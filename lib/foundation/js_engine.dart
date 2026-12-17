@@ -114,6 +114,12 @@ class JsEngine with _JSEngineApi, JsUiApi, Init {
       if (message is Map<dynamic, dynamic>) {
         if (message["method"] == null) return null;
         String method = message["method"] as String;
+        if (App.isFollowWorker &&
+            (method == "UI" ||
+                method == "setClipboard" ||
+                method == "getClipboard")) {
+          return null;
+        }
         switch (method) {
           case "log":
             String level = message["level"];
@@ -138,14 +144,19 @@ class JsEngine with _JSEngineApi, JsUiApi, Init {
             }
             var data = message["data"];
             var source = ComicSource.find(key)!;
+            final sessionChanged = dataKey == 'token' && source.data[dataKey] != data;
             source.data[dataKey] = data;
             source.saveData();
+            if (sessionChanged) ComicSourceManager().notifyStateChange();
           case 'delete_data':
             String key = message["key"];
             String dataKey = message["data_key"];
             var source = ComicSource.find(key);
-            source?.data.remove(dataKey);
+            final previous = source?.data.remove(dataKey);
             source?.saveData();
+            if (dataKey == 'token' && previous != null) {
+              ComicSourceManager().notifyStateChange();
+            }
           case 'http':
             return _http(Map.from(message));
           case 'html':
