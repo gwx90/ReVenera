@@ -1,8 +1,28 @@
-# ReVenera
+<p align="center">
+  <img src="doc/images/revenera.svg" width="96" height="96" alt="ReVenera 合写图标">
+</p>
+<h1 align="center">ReVenera</h1>
+
+<p align="center">支持离线阅读与自动追更的开源漫画阅读器</p>
+<p align="center">
+  <a href="https://github.com/gwx90/ReVenera/releases/latest"><strong>下载公开版</strong></a>
+  · <a href="#android-版本和数据迁移">选择版本</a>
+  · <a href="#漫画源">漫画源</a>
+  · <a href="tools/fcm_relay/README.md">自建追更</a>
+</p>
+
+<p align="center">
+  <a href="doc/images/home.png"><img src="doc/images/home.png" width="30%" alt="首页的每日推荐、继续阅读和悬浮底栏"></a>&nbsp;
+  <a href="doc/images/details.png"><img src="doc/images/details.png" width="30%" alt="深色模式下的漫画详情、阅读入口和章节列表"></a>&nbsp;
+  <a href="doc/images/appearance.png"><img src="doc/images/appearance.png" width="30%" alt="外观设置中的莫奈取色、应用图标和悬浮底栏"></a>
+</p>
+<p align="center"><sub>演示数据 · 点击截图查看大图</sub></p>
 
 ReVenera 是基于 [Venera](https://github.com/venera-app/venera) 的独立维护分支，遵循 [GPL v3](LICENSE)。支持本地漫画、JavaScript 漫画源、下载、收藏、阅读历史及 WebDAV 同步。
 
 界面采用 Material 3 Expressive 风格，下拉菜单和悬浮底栏的交互参考了 [InstallerX-Revived](https://github.com/wxxsfxyzm/InstallerX-Revived)。
+
+## 首页与阅读
 
 默认布局中，首页的搜索按钮在应用名和设置之间，窄屏或大字号下只显示放大镜。宽屏设备可从侧栏搜索。「继续阅读」用波浪线显示当前章节的阅读进度。点封面或书名查看详情，点播放按钮回到上次读到的章节和页码。完整阅读记录在「历史」中，导入文件请进入「本地 → 导入漫画」。
 
@@ -12,10 +32,14 @@ ReVenera 是基于 [Venera](https://github.com/venera-app/venera) 的独立维�
 
 漫画详情页会按漫画源支持的功能显示阅读、收藏、下载等操作。读过的漫画会显示进度和上次阅读位置，可直接继续阅读或从头开始。
 
+## 追更通知
+
 Android 用户可在「首页 → 追更」选择收藏夹，打开「追更通知」并允许系统通知。首次检查建立基准，后续发现更新时汇总提醒。可随时在「追更方式」中切换。
 
 - **本机**是新安装的默认方式。WorkManager 约每 30 分钟在联网时检查一次，应用进程退出后仍可调度，省电限制可能推迟检查。无需 Firebase 或自己的服务器。设备直接访问所选漫画源，不向追更服务器同步订阅或账号。
 - **自建服务器**支持 [Docker 一键部署和扫码配对](tools/fcm_relay/README.md)。默认由服务器检查，手机定期取回结果并显示本机通知。也可使用与客户端匹配的私人 Firebase 项目发送 FCM 推送。每个漫画源独立授权，项目不提供公共推送服务。
+
+## 外观与交互
 
 「发现」和漫画列表支持下拉刷新，加载过程中保留当前内容。短暂等待采用主题色形变动画，已知大小的图片显示实际加载进度。轮播和刷新交互参考了 [Zhihu Hyperion](https://github.com/eltavine/Zhihu-Hyperion)，封面缓存校验和请求去重参考了 [Venera Prime](https://github.com/venera-app/venera-prime)。
 
