@@ -2,7 +2,7 @@ name: venera
 description: "ReVenera, a comic reader for local and online libraries."
 publish_to: 'none'
 
-version: 1.6.4+164
+version: 1.6.5+165
 
 environment:
   sdk: '>=3.14.0 <4.0.0'

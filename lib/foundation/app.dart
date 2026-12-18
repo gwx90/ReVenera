@@ -16,7 +16,7 @@ export "context.dart";
 class _App {
   final name = 'ReVenera';
   final repository = 'https://github.com/gwx90/ReVenera';
-  final version = "1.6.4";
+  final version = "1.6.5";
 
   String? _androidEdition;
   String? get androidEdition => _androidEdition;

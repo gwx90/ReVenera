@@ -95,7 +95,7 @@ FOSS、FCM 和已停止构建的旧私人版拥有独立的包名、数据目录
 
 ## GitHub Actions 构建
 
-打开 [Actions → Build Android APKs](https://github.com/gwx90/ReVenera/actions/workflows/android.yml)，点 **Run workflow**，选择 `master` 分支。工作流只构建 Android，完成后从该次运行的 **Artifacts** 下载，不会创建或修改 Release。
+打开 [Actions → Build Android APKs](https://github.com/gwx90/ReVenera/actions/workflows/android.yml)，点 **Run workflow**，选择 `master` 分支。手动构建的安装包从该次运行的 **Artifacts** 下载，手动签名也不会发布 Release。
 
 | 选项 | 用法 |
 | --- | --- |
@@ -103,9 +103,15 @@ FOSS、FCM 和已停止构建的旧私人版拥有独立的包名、数据目录
 | 排除白龙娘 | 勾选后移除非商业图标和解锁入口，产物名称带 `-no-dragon`。 |
 | 申请正式签名 | 勾选后先编译。维护者核对提交和未签名包后，在 **Review deployments** 中批准 `android-signing`，独立任务才会签名。 |
 
-`master` 收到应用代码、资源、依赖或 Android 构建配置的更新时，自动构建两版。每版有通用、ARM64、ARMv7 和 x86_64 四个 APK，压缩包内附 `SHA256SUMS`。自动构建的 `unsigned-*` 保留 7 天，无法直接安装。需要覆盖正式版时，请下载 `signed-*`（保留 14 天），选择与已安装版本相同的版本类型、架构及相同或更高的版本号。
+`master` 收到应用代码、资源、依赖或 Android 构建配置的更新时，自动构建两版。每版有通用、ARM64、ARMv7 和 x86_64 四个 APK，压缩包内附 `SHA256SUMS`。`unsigned-*` 保留 7 天，无法直接安装。需要覆盖正式版时，请下载 `signed-*`（保留 14 天），选择与已安装版本相同的版本类型、架构及相同或更高的版本号。
 
 编译任务无需密钥或 Firebase 配置。正式签名任务仅使用受保护环境里的公开版签名库和口令，校验证书与历史发行版一致。Fork 可以直接构建未签名包，使用自己的发行证书时应独立配置环境保护、签名库和证书指纹。
+
+### 发布 Android 正式版
+
+1. 在同一次推送中提高 `pubspec.yaml` 的版本号和构建号（格式为 `X.Y.Z+N`），同步更新 `lib/foundation/app.dart` 的版本号。可以在 `doc/releases/X.Y.Z.md` 用中文写本次更新内容，下载链接和校验文件由工作流补上。
+2. 公开仓库 `master` 上的常规推送会比较推送前后的版本号。版本号未升高时只构建。检测到新版后，两版都构建成功才会请求审批。请在 **Review deployments** 核对提交、版本、测试结果和安装包，批准 `android-signing` 即同意签名并公开发布。
+3. 通过签名和完整性校验后，工作流给本次构建的提交创建 `vX.Y.Z` 标签，发布 8 个正式 APK 和 `SHA256SUMS`。请勿预先创建标签或同名草稿。若已有同版本或更高版本，发布任务会停止。遇到上传中断，请先检查标签和草稿，避免重复发布。
 
 ## 本地构建
 

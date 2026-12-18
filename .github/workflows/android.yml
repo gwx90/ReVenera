@@ -1,5 +1,5 @@
 name: Build Android APKs
-run-name: Android · ${{ inputs.edition || 'both' }} · ${{ inputs.no_dragon && 'no-dragon' || 'standard' }} · ${{ inputs.sign && 'sign after review' || 'unsigned' }}
+run-name: Android · ${{ inputs.edition || 'both' }} · ${{ inputs.no_dragon && 'no-dragon' || 'standard' }} · ${{ github.event_name == 'push' && 'check version' || inputs.sign && 'sign after review' || 'unsigned' }}
 
 on:
   push:
@@ -33,25 +33,68 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: android-${{ github.event_name == 'push' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
-
 jobs:
-  build:
-    name: Build ${{ matrix.edition }}
+  plan:
+    name: Check Android version
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        edition: ${{ fromJSON(inputs.edition == 'foss' && '["foss"]' || inputs.edition == 'fcm' && '["fcm"]' || '["foss","fcm"]') }}
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.bump.outputs.version }}
     steps:
       - name: Check signing request
         if: inputs.sign && github.ref != 'refs/heads/master'
         run: |
           echo '::error::Select the master branch to request release signing.'
           exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'push' && github.repository == 'gwx90/ReVenera'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Detect a stable version bump across the entire push
+        id: bump
+        if: github.event_name == 'push' && github.repository == 'gwx90/ReVenera' && !github.event.created && !github.event.forced
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+          from pathlib import Path
+
+          def version(text):
+              match = re.search(r"^version: (\d+\.\d+\.\d+)\+(\d+)$", text, re.M)
+              if not match:
+                  raise SystemExit("Expected version: X.Y.Z+BUILD in pubspec.yaml")
+              return tuple(map(int, match[1].split("."))), int(match[2])
+
+          old = subprocess.check_output(["git", "show", os.environ["BEFORE"] + ":pubspec.yaml"], text=True)
+          previous, old_build = version(old)
+          current, build = version(Path("pubspec.yaml").read_text())
+          if current <= previous:
+              print("No new version. Build unsigned APKs only.")
+          else:
+              name = ".".join(map(str, current))
+              if build <= old_build or f'final version = "{name}";' not in Path("lib/foundation/app.dart").read_text():
+                  raise SystemExit("Increment the Android build number and match App.version to pubspec.yaml")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  print(f"version={name}", file=output)
+              print(f"Approval will sign and publish ReVenera v{name} for Android.")
+          PY
+
+  build:
+    needs: plan
+    name: Build ${{ matrix.edition }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # Ordinary pushes can supersede one another without cancelling a release.
+    concurrency:
+      group: android-${{ matrix.edition }}-${{ github.event_name == 'push' && !needs.plan.outputs.version && github.ref || github.run_id }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: ${{ fromJSON(inputs.edition == 'foss' && '["foss"]' || inputs.edition == 'fcm' && '["fcm"]' || '["foss","fcm"]') }}
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -103,9 +146,11 @@ jobs:
           retention-days: 7
 
   sign:
-    name: Sign reviewed APKs
-    needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/master'
+    name: ${{ needs.plan.outputs.version && format('Approve signing and publishing v{0}', needs.plan.outputs.version) || 'Sign reviewed APKs' }}
+    needs: [plan, build]
+    if: github.ref == 'refs/heads/master' && (needs.plan.outputs.version != '' || (github.event_name == 'workflow_dispatch' && inputs.sign))
+    outputs:
+      checksum: ${{ steps.verify.outputs.checksum }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {}
@@ -118,7 +163,7 @@ jobs:
           path: unsigned
       - name: Check requested editions and unsigned digests
         env:
-          EDITION: ${{ inputs.edition }}
+          EDITION: ${{ inputs.edition || 'both' }}
           SUFFIX: ${{ inputs.no_dragon && '-no-dragon' || '' }}
         run: |
           set -euo pipefail
@@ -154,9 +199,11 @@ jobs:
               --v4-signing-enabled false --out "signed/${apk##*/}" "$apk"
           done
       - name: Verify installation certificate, alignment and checksums
+        id: verify
         working-directory: signed
         run: |
           set -euo pipefail
+          export LC_ALL=C
           tools="$ANDROID_HOME/build-tools/36.0.0"
           # Public certificate fingerprint shared by FOSS and FCM since v1.6.4.
           expected=0f687cceb417d1305f528c7f9955c1a277d79fd83a1a0fea0e9db00b9211509e
@@ -166,10 +213,85 @@ jobs:
             [[ "$cert" == "$expected" ]]
           done
           sha256sum *.apk | tee SHA256SUMS
+          echo "checksum=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: signed-${{ inputs.edition }}${{ inputs.no_dragon && '-no-dragon' || '' }}
+          name: signed-${{ inputs.edition || 'both' }}${{ inputs.no_dragon && '-no-dragon' || '' }}
           path: signed/
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    name: Publish ReVenera v${{ needs.plan.outputs.version }}
+    needs: [plan, sign]
+    if: github.repository == 'gwx90/ReVenera' && github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.plan.outputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: android-release
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: doc/releases
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-both
+          path: dist
+      - name: Verify the exact signed asset set and prepare release notes
+        working-directory: dist
+        env:
+          CHECKSUM: ${{ needs.sign.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$CHECKSUM" =~ ^[a-f0-9]{64}$ ]]
+          echo "$CHECKSUM  SHA256SUMS" | sha256sum --check --strict
+          apks=(ReVenera-"$VERSION"-{fcm,foss}-{arm64-v8a,armeabi-v7a,universal,x86_64}.apk)
+          sha256sum "${apks[@]}" | diff -u SHA256SUMS -
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          base="$url/releases/download/v$VERSION"
+          notes="$RUNNER_TEMP/release.md"
+          if [[ -s "../doc/releases/$VERSION.md" ]]; then
+            cat "../doc/releases/$VERSION.md" > "$notes"
+          fi
+          cat >> "$notes" <<EOF
+
+          ### 下载 Android 安装包
+
+          | 版本 | 功能 | 大多数手机 | 不确定架构 |
+          | --- | --- | --- | --- |
+          | FOSS | 本机追更和自建服务器轮询，不含 Firebase | [ARM64]($base/ReVenera-$VERSION-foss-arm64-v8a.apk) | [通用版]($base/ReVenera-$VERSION-foss-universal.apk) |
+          | FCM | 额外支持[自建服务器推送]($url/blob/v$VERSION/tools/fcm_relay/README.md)，需自行配对 | [ARM64]($base/ReVenera-$VERSION-fcm-arm64-v8a.apk) | [通用版]($base/ReVenera-$VERSION-fcm-universal.apk) |
+
+          升级时请选择与已安装版本相同的类型和架构。附件还提供 ARMv7、x86_64 和 [SHA256SUMS]($base/SHA256SUMS)。
+
+          ReVenera 基于 [Venera](https://github.com/venera-app/venera) 持续维护。感谢原作者和社区贡献者。
+          EOF
+      - name: Create a new tag and release for the approved commit
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          api="repos/$GITHUB_REPOSITORY"
+          # Refuse stale approvals, existing drafts and duplicate tags.
+          gh api --paginate "$api/releases?per_page=100" --jq '.[].tag_name' > "$RUNNER_TEMP/releases"
+          gh api --paginate "$api/tags?per_page=100" --jq '.[].name' >> "$RUNNER_TEMP/releases"
+          newest=$(printf '%s\n' "$tag" | cat - "$RUNNER_TEMP/releases" | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -1)
+          if [[ "$tag" != "$newest" ]] || grep -Fxq "$tag" "$RUNNER_TEMP/releases"; then
+            echo "::error::A tag or release at or above $tag already exists."
+            exit 1
+          fi
+          gh api -X POST "$api/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" --silent
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "ReVenera $tag · Android" --notes-file "$RUNNER_TEMP/release.md" \
+            ReVenera-"$VERSION"-{fcm,foss}-{arm64-v8a,armeabi-v7a,universal,x86_64}.apk SHA256SUMS
