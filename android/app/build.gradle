@@ -31,20 +31,14 @@ if (keystorePropertiesFile.exists()) {
     keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
 }
 
-def googleServices = file("google-services.json")
-// Select just one dependency graph per invocation. Keep the old local build
-// command working, but never infer a public release's Firebase project.
+// The build never reads a Firebase client from the checkout. Only the
+// FCM edition can import one, after the user confirms a server pairing.
 def noFirebase = providers.gradleProperty("reveneraNoFirebase").map { it.toBoolean() }.getOrElse(false)
-def edition = providers.gradleProperty("reveneraEdition").getOrElse(
-        !noFirebase && googleServices.isFile() ? "private" : "foss")
-if (!(edition in ["foss", "fcm", "private"]) || (noFirebase && edition != "foss")) {
-    throw new GradleException("Use reveneraEdition=foss, fcm or private. reveneraNoFirebase=true requires foss.")
+def edition = providers.gradleProperty("reveneraEdition").getOrElse("foss")
+if (!(edition in ["foss", "fcm"]) || (noFirebase && edition != "foss")) {
+    throw new GradleException("Use reveneraEdition=foss or fcm. reveneraNoFirebase=true requires foss.")
 }
-def privateBuild = edition == "private"
-def withMessaging = edition != "foss"
-if (privateBuild && !googleServices.isFile()) {
-    throw new GradleException("Private builds require android/app/google-services.json")
-}
+def withMessaging = edition == "fcm"
 // Artwork is independent of the Firebase client and can be excluded entirely.
 def withDragonIcon = providers.gradleProperty("reveneraDragonIcon").getOrElse("true") == "true"
 if (withDragonIcon && !["color", "mono"].every {
@@ -109,45 +103,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.github.gwx90.revenera" + (privateBuild ? "" : ".${edition}")
-        manifestPlaceholders["appLabel"] = privateBuild ? "ReVenera" : "ReVenera ${edition.toUpperCase(Locale.ROOT)}"
+        applicationId = "com.github.gwx90.revenera.${edition}"
+        manifestPlaceholders["appLabel"] = "ReVenera ${edition.toUpperCase(Locale.ROOT)}"
         resValue "string", "build_edition", edition
-        // Android preserves component states across upgrades. In 1.6.4 the
-        // Alternate alias meant White Dragon on private installs, Classic V elsewhere.
-        ["classic": privateBuild ? "Classic" : "Alternate",
-         "dragon": privateBuild ? "Alternate" : "Dragon"].each { icon, suffix ->
-            def component = "com.github.wgh136.venera.Launcher${suffix}"
-            manifestPlaceholders["${icon}Alias".toString()] = component
-            resValue "string", "launcher_${icon}_alias", component
-        }
-        if (edition == "fcm") {
+        if (withMessaging) {
             manifestPlaceholders["applicationName"] = "com.github.wgh136.venera.PairedFcmApplication"
-        }
-        if (privateBuild) {
-            // Only generate the four Android client resources used by FCM.
-            // Never package the JSON or include its contents in parse errors.
-            def packageName = applicationId
-            try {
-                def config = new groovy.json.JsonSlurper().parse(googleServices, "UTF-8")
-                def client = config.client.find {
-                    it.client_info?.android_client_info?.package_name == packageName
-                }
-                def sender = config.project_info.project_number
-                def projectId = config.project_info.project_id
-                def appId = client.client_info.mobilesdk_app_id
-                def apiKey = client.api_key.find { it.current_key }?.current_key
-                if (!(sender ==~ /[0-9]+/) || !(projectId ==~ /[a-z][a-z0-9-]+/) ||
-                        !(appId ==~ /1:${sender}:android:[0-9a-fA-F]+/) ||
-                        !(apiKey ==~ /A[\w-]{38}/)) {
-                    throw new IllegalArgumentException()
-                }
-                resValue "string", "google_app_id", appId
-                resValue "string", "google_api_key", apiKey
-                resValue "string", "project_id", projectId
-                resValue "string", "gcm_defaultSenderId", sender
-            } catch (Exception ignored) {
-                throw new GradleException("Expected a valid Android client for ${packageName} in android/app/google-services.json")
-            }
         }
         // You can update the following values to match your application needs.
         // For more information, see: https://docs.flutter.dev/deployment/android#reviewing-the-gradle-build-configuration.
@@ -160,8 +120,6 @@ android {
     sourceSets.main {
         java.srcDir(withMessaging ? "src/fcm/kotlin" : "src/local/kotlin")
         res.srcDir(withDragonIcon ? "src/dragonIcons/res" : "src/classicIcons/res")
-        if (privateBuild) res.srcDir("src/fcm/res")
-        if (edition == "fcm") java.srcDir("src/publicFcm/kotlin")
     }
 
     buildTypes {
@@ -215,9 +173,6 @@ android {
 if (withMessaging) {
     androidComponents.onVariants(androidComponents.selector().all()) { variant ->
         variant.sources.manifests.addStaticManifestFile("src/fcm/AndroidManifest.xml")
-        if (edition == "fcm") {
-            variant.sources.manifests.addStaticManifestFile("src/publicFcm/AndroidManifest.xml")
-        }
     }
 }
 

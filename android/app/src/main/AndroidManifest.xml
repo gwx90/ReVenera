@@ -60,7 +60,7 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.NoDisplay" />
-        <!-- Each app ID keeps the same component names across upgrades. -->
+        <!-- LauncherAlternate remains Classic V for existing installations. -->
         <activity-alias
             android:name=".LauncherWrite"
             android:targetActivity=".LauncherActivity"
@@ -73,7 +73,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name="${classicAlias}"
+            android:name=".LauncherAlternate"
             android:targetActivity=".LauncherActivity"
             android:enabled="false"
             android:exported="true"
@@ -84,7 +84,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name="${dragonAlias}"
+            android:name=".LauncherDragon"
             android:targetActivity=".LauncherActivity"
             android:enabled="false"
             android:exported="true"

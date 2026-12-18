@@ -81,8 +81,8 @@ internal class FollowNotifications(private val context: Context) {
         return pair["project"] == null || pair["project"] == FollowMessaging.projectId
     }
 
-    // A public APK installed over a private build must not unregister the
-    // existing subscriptions or try to sync them using a different project.
+    // An incompatible pairing must never unregister the existing subscriptions
+    // or try to sync them using a different project.
     val needsWorker get() = enabled && (paused || pairing()?.let {
         it["transport"] == "poll" || !compatible(it)
     } != false)
@@ -200,7 +200,7 @@ internal class FollowNotifications(private val context: Context) {
     fun savePair(data: Any?, client: JSONObject? = null): Boolean = synchronized(lock) {
         if (hasPairing || data !is Map<*, *>) return false
         val transport = data["transport"] as? String ?: return false
-        if ((transport == "fcm" && context.applicationContext is FcmPairing) != (client != null)) return false
+        if ((transport == "fcm") != (client != null)) return false
         if (transport != "poll" && (transport != "fcm" ||
             !FollowMessaging.configured || data["project"] != FollowMessaging.projectId)) return false
         val endpoint = data["endpoint"] as? String ?: return false

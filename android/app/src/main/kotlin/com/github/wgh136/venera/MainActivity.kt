@@ -2,6 +2,7 @@ package com.github.wgh136.venera
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager.TaskDescription
 import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -62,6 +63,8 @@ class MainActivity : FlutterFragmentActivity() {
     private var textShareHandler: ((String) -> Unit)? = null
 
     private val followNotifications by lazy { FollowNotifications(applicationContext) }
+    private val launcherIcons by lazy { LauncherIcons(this) }
+    private var flutterTask: TaskDescription? = null
     private var followChannel: MethodChannel? = null
     private var workerChannel: MethodChannel? = null
     private var scanResult: MethodChannel.Result? = null
@@ -83,10 +86,22 @@ class MainActivity : FlutterFragmentActivity() {
         intent.component?.className == FollowNotifications.OPEN_ACTIVITY &&
             intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
 
+    // Flutter republishes the title and color with an empty icon on route and
+    // theme changes. Keep those updates and reapply the user's launcher icon.
+    override fun setTaskDescription(taskDescription: TaskDescription) {
+        flutterTask = taskDescription
+        updateTaskIcon()
+    }
+
+    private fun updateTaskIcon() {
+        super.setTaskDescription(launcherIcons.taskDescription(flutterTask))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         startedInProcess = true
         openUpdates = savedInstanceState?.getBoolean("openUpdates") ?: isUpdateTap(intent)
         super.onCreate(savedInstanceState)
+        updateTaskIcon()
 
         if (intent?.action == Intent.ACTION_SEND) {
             if (intent.type == "text/plain") {
@@ -172,8 +187,6 @@ class MainActivity : FlutterFragmentActivity() {
                                 .setBeepEnabled(false).setBarcodeImageEnabled(false).setOrientationLocked(false))
                         }
                     }
-                    "matchesProject" -> result.success(FollowMessaging.configured &&
-                        call.arguments == FollowMessaging.projectId)
                     "importFcmPair" -> {
                         val client = application as? FcmPairing
                         val data = call.arguments as? Map<*, *>
@@ -232,11 +245,10 @@ class MainActivity : FlutterFragmentActivity() {
                 "androidEdition" -> res.success(getString(R.string.build_edition))
                 "getLauncherIcons", "unlockDragonIcon", "setLauncherIcon" -> {
                     try {
-                        val icons = LauncherIcons(this@MainActivity)
                         res.success(when (call.method) {
-                            "getLauncherIcons" -> icons.options()
-                            "unlockDragonIcon" -> icons.unlockDragon()
-                            else -> icons.select(call.arguments as? String)
+                            "getLauncherIcons" -> launcherIcons.options()
+                            "unlockDragonIcon" -> launcherIcons.unlockDragon()
+                            else -> launcherIcons.select(call.arguments as? String).also { updateTaskIcon() }
                         })
                     } catch (e: RuntimeException) {
                         res.error("launcher_icon", e.message, null)

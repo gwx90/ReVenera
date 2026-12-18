@@ -76,7 +76,7 @@ Android 用户可在「首页 → 追更」选择收藏夹，打开「追更通�
 
 需要即时推送时，安装 FCM 版，在自己的 Firebase 项目中登记上表的 FCM 包名，按[自建 FCM 推送说明](tools/fcm_relay/README.md#可选的自建-fcm-推送)部署。在手机上扫码、核对项目并导入该 Android 应用的 `google-services.json`，无需自行编译。私钥只能存放在服务器上。
 
-在「设置 → 外观 → 应用图标」中可以切换「合写」和「经典 V」。在 Android 12 及以上版本，从桌面冷启动时，启动页图标会跟随这里的选择。面板内可预览主题配色，实际显示取决于桌面启动器的主题图标设置。
+在「设置 → 外观 → 应用图标」中可以切换「合写」和「经典 V」。切换后，应用会同步更新桌面入口和最近任务的图标。Android 12 及以上从桌面冷启动时，启动页也会跟随选择。主题配色由桌面启动器控制，部分系统的最近任务和「应用详情」仍使用安装包的默认图标。
 
 <details>
 <summary>白龙娘彩蛋与图标署名</summary>
@@ -87,7 +87,11 @@ Android 用户可在「首页 → 追更」选择收藏夹，打开「追更通�
 
 </details>
 
-两个公开版可以和原版 Venera、原有私人版（`com.github.gwx90.revenera`）并存，数据目录和通知权限相互独立。切换版本时，先在原应用「设置 → 应用」导出数据，保留备份后在新版本导入。单独保存本地漫画和下载目录，确认数据完整前请保留原应用。服务器配对及授权不会随备份迁移。
+FOSS、FCM 和已停止构建的旧私人版拥有独立的包名、数据目录和通知权限。更换版本时，请先保留原应用和备份。
+
+1. 从原应用「设置 → 应用」导出数据。备份中可能含登录会话，请加密保管，另行保存本地漫画和下载目录。
+2. 在目标版本配对服务器之前导入，核对历史、收藏和追更文件夹。代理、访问验证、WebDAV 和图标需要单独确认。
+3. 原有推送配对、来源授权和 Firebase 安装 ID 不随普通备份迁移。按[推送说明](tools/fcm_relay/README.md)为新安装配对，仅授权所需来源。确认通知送达后再处理旧应用。
 
 ## 本地构建
 
@@ -113,17 +117,17 @@ python3 tools/build_android.py
 
 脚本使用 Python 3 和 Android SDK Build Tools，依次构建并核验两个公开版。每版在 `build/public/<版本类型>/<版本号>/` 下生成 ARM64、ARMv7、x86_64 和通用 APK。只构建一版时使用 `python3 tools/build_android.py foss` 或 `python3 tools/build_android.py fcm`。两版均忽略工作区的私人 Firebase 项目和私人图标。
 
-没有签名配置时输出未签名的 Release 包。对外发布前配置自己的签名和 `android/key.properties`，运行 `python3 tools/build_android.py both --require-signed` 拒绝未签名包和默认调试签名。不要提交密钥。GitHub Actions 的 Android 任务分别构建两版，发布 Release 时须提供 `ANDROID_KEYSTORE`（Base64）及 `ANDROID_KEY_PROPERTIES`，两个任务均通过检查后才上传 APK。
+没有签名配置时输出未签名的 Release 包。Flutter 可能在编译产物中保留本机构建路径。在 macOS 或 Linux 上本地发行时，建议从个人主目录之外的干净副本构建。脚本会检查签名发行包的原生库中是否包含个人主目录路径。对外发布前配置自己的签名和 `android/key.properties`，运行 `python3 tools/build_android.py both --require-signed` 拒绝未签名包和默认调试签名。不要提交密钥。GitHub Actions 的 Android 任务分别构建两版，发布 Release 时须提供 `ANDROID_KEYSTORE`（Base64）及 `ANDROID_KEY_PROPERTIES`，两个任务均通过检查后才上传 APK。
 
 需要完全排除非商业素材时，请使用 `python3 tools/build_android.py foss --no-dragon`。该选项同样支持 `fcm` 和 `both`，结果单独存放在 `build/public-no-dragon/`。这种构建只提供「合写」和「经典 V」，不包含白龙娘图标或解锁入口，可以在移除 `android/app/src/dragonIcons` 的源码树中构建。
 
-直接用 Flutter 构建不含非商业素材和 Firebase 依赖的 FOSS 版时，可运行以下命令。此配置也无需 `android/app/src/fcm` 和 `android/app/src/publicFcm`。
+直接用 Flutter 构建不含非商业素材和 Firebase 依赖的 FOSS 版时，可运行以下命令。此配置也无需 `android/app/src/fcm`。
 
 ```sh
 ORG_GRADLE_PROJECT_reveneraEdition=foss ORG_GRADLE_PROJECT_reveneraDragonIcon=false flutter build apk --release --no-pub
 ```
 
-直接调用 Flutter 时还可选择 `fcm` 或 `private`。未指定时，干净检出默认构建 FOSS，已有 `android/app/google-services.json` 的私人工作区沿用私人版。旧参数 `ORG_GRADLE_PROJECT_reveneraNoFirebase=true` 仍可强制使用 FOSS。公开发布请使用上述脚本，避免混入私人构建产物。
+直接调用 Flutter 默认构建 FOSS。构建 FCM 版可指定 `ORG_GRADLE_PROJECT_reveneraEdition=fcm`。两种构建都不会读取工作区内的 `google-services.json`。旧参数 `ORG_GRADLE_PROJECT_reveneraNoFirebase=true` 仍可强制使用 FOSS。
 
 调试包使用 Android 本地调试签名。在 Flutter 测试进程能加载 flutter_qjs 原生库的机器上，还可以运行以下集成测试。
 

@@ -2,13 +2,13 @@
 
 ## 在手机选择追更方式
 
-进入「首页 → 追更」，选择收藏夹，在「追更方式」选择本机或自建服务器，开启「追更通知」并允许系统通知。开源版无需注册账号，也没有官方推送服务器。旧版已有私人 FCM 配对的手机沿用原配置和授权，无需重新扫码。
+进入「首页 → 追更」，选择收藏夹，在「追更方式」选择本机或自建服务器，开启「追更通知」并允许系统通知。开源版无需注册账号，也没有官方推送服务器。同包名、同签名的常规更新会保留配对。跨包名安装需单独配置，普通备份不含配对和设备授权。
 
 | 方式 | 谁检查漫画源 | 如何收到通知 |
 | --- | --- | --- |
 | 本机（默认） | 手机直接访问漫画源 | Android WorkManager 联网时约每 30 分钟检查一次，显示本机通知 |
 | 自建 Docker（默认部署） | 服务器检查获授权的作品，其余作品由手机检查 | 手机通过 WorkManager 定期取回更新，无需 Firebase |
-| 自建 FCM | 服务器检查获授权的作品 | 仅 FCM 版和已配置的私人版支持。手机和服务器使用同一 Firebase 项目，原有 systemd 服务可继续使用 |
+| 自建 FCM | 服务器检查获授权的作品 | 使用 FCM 版，手机与服务器须使用同一个 Firebase 项目 |
 
 WorkManager 仅在有追更收藏夹、已开启通知且系统允许通知时安排后台检查。普通进程退出后 Android 仍可执行任务。[后台任务由 Android 调度](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work)，网络、省电或厂商限制可能延迟执行。系统设置中强行停止应用后需重新打开。未启用后台提醒时，仍可手动检查，应用在前台也会按原有规则每天检查。首次检查只记录基准。依赖更新日期的漫画源无法区分同一天内多次更新。
 
@@ -63,7 +63,7 @@ JM 和 E-Hentai 只支持访客能查询的作品。E-Hentai 仅从标准 `e-hen
 
 需要即时推送时，选择此模式。它直接使用自建 Firebase 项目的 FCM HTTP v1，手机需要支持 Google Play 服务。无需接入 ReVenera 的服务器。默认 poll 不加载以下目录，也不需要 Firebase。
 
-1. 在独立的 Firebase 项目启用 FCM HTTP v1，为公开 FCM 版注册 Android 应用 `com.github.gwx90.revenera.fcm`，将对应的 Android 客户端配置 `google-services.json` 放到手机上。公开 FCM 版无需重新编译。已有私人构建继续沿用原包名和内置客户端配置。
+1. 在独立的 Firebase 项目启用 FCM HTTP v1，为公开 FCM 版注册 Android 应用 `com.github.gwx90.revenera.fcm`，将对应的 Android 客户端配置 `google-services.json` 放到手机上。公开 FCM 版无需重新编译。请核对包名，旧私人版的客户端配置无法直接导入。
 2. 在该项目创建名为 `revenera-sender` 的专用服务账号，只授予 `cloudmessaging.messages.create`。服务端按 `revenera-sender@<项目ID>.iam.gserviceaccount.com` 推导账号。为它注册与本机 RSA 签名私钥对应的 X.509 公钥证书。签名私钥与自动生成的 HTTPS 私钥分开。
 3. 在 Docker 主机的仓库外创建专用目录 `/etc/revenera-follow-fcm/`。目录和文件可设为 root 所有、组 65532，权限分别为 0750 和 0640，确保容器用户可读且其他普通用户不可读。目录只放以下文件，Compose 将其只读挂载到 `/run/follow-fcm`，不会自动创建缺失目录。
 
@@ -111,9 +111,11 @@ docker compose restart follow
 
 使用原 Bearer 调用 `POST /v1/unsubscribe`，请求体为 `{}`，清除订阅、会话和设备记录，授权密钥仍有效。下列命令默认针对 poll。管理 FCM 实例时，将 `docker compose` 替换为 `docker compose -p revenera-follow-fcm -f compose.yaml -f compose.fcm.yaml`，删除卷不会删除外部只读目录。停用 FCM 时还应撤销服务账号签名公钥并单独清理外部文件。`docker compose down` 保留数据。若手机丢失、密钥泄漏或要彻底撤销，在此目录运行 **`docker compose down -v` 会永久删除整个专用卷**，包括源参数、证书和追更基准。重新启动后需重新配置和配对。另行清理备份，必要时在漫画源撤销会话。
 
-### 原有 systemd + FCM 部署与配对
+### 旧版 systemd + FCM 部署维护
 
-1. 为下文指定的 Android 包名准备 Firebase 客户端配置，启用 FCM HTTP v1。创建专用服务账号 `revenera-sender`，仅授予 `cloudmessaging.messages.create`。在受控环境生成 RSA 签名密钥，将对应的 X.509 公钥证书注册到该服务账号。私钥只留在服务器。
+此节供维护现有服务器时查阅。旧服务没有 Docker 扫码接口，普通导入无法恢复它的配对。新部署请使用上面的 Docker 方案。迁移时不要同时运行两个客户端同步同一份订阅，切换至本机模式会通知服务器清空订阅。
+
+1. 保留原 Firebase 项目，启用 FCM HTTP v1。创建专用服务账号 `revenera-sender`，仅授予 `cloudmessaging.messages.create`。在受控环境生成 RSA 签名密钥，将对应的 X.509 公钥证书注册到该服务账号。私钥只留在服务器。
 2. 服务器需要 Python 3.10 以上、OpenSSL 和支持 `LoadCredential` 的 systemd。将 `private_server.py`、`checker.py`、`source_metadata.py` 和 `fcm_sender.py` 放在 root 拥有的 `/opt/revenera/`。选择独立、可访问的空闲 TCP 端口，不需要改动现有反向代理或转发规则。
 3. 创建仅 root 可访问的 `/etc/revenera/`，文件权限设为 0600。放入签名私钥 `sender.pem`、具有服务器 IPv4 地址 SAN 的 TLS 证书 `https.crt` 及对应私钥 `https.pem`。在同一目录写入 `server.json`，各字段如下。
 
@@ -127,10 +129,8 @@ docker compose restart follow
    | `jm` | 使用 JM 访客接口时配置。对象的 `version`、`auth` 和 `data` 分别对应已安装漫画源的 `jmVersion`、`jmAuthKey` 和访客详情请求的 `kJmSecret`，与个人账号无关，仅保留在服务器配置中 |
 
 4. 将本目录的 `revenera-follow.service` 安装到 `/etc/systemd/system/`。运行 `systemctl daemon-reload` 和 `systemctl enable --now revenera-follow.service`。服务使用独立动态用户和 `/var/lib/revenera-follow/`，CPU 配额为单核的 20%，内存上限为 144 MiB。
-5. 使用匹配的 `android/app/google-services.json` 构建并安装应用。通过受信任的本地通道将 JSON 配对文件放入应用私有的 `no_backup/revenera_push.json`，字段为 `endpoint`（形如 `https://192.0.2.1:8787`，无尾斜线）、`certPem`（完整的 TLS 公共证书 PEM）和 `secret`（与服务器相同）。可调试版本可通过已授权的 USB ADB 和 `run-as` 从标准输入写入。不要将配对文件放入 APK、应用导出、公共目录或 Git。该文件不会随应用数据自动备份，卸载或清除数据后需重新配对。
-6. 打开应用，选择追更文件夹并开启通知。展开「自动注册漫画源」，授权需要在服务器上检查的来源。待追更页显示同步成功后可发送测试通知。Android 需支持 Google Play 服务并允许追更通知。[从系统设置强行停止应用后通常需重新打开](https://firebase.google.com/docs/cloud-messaging/flutter/receive-messages)。
-
-以后覆盖安装需沿用相同包名、签名和不低于原安装包的版本号。例如已安装的个人 arm64 测试版版本号为 1634 时，可以用 `flutter build apk --profile --target-platform android-arm64 --build-number=1634` 构建，用 `adb install -r` 覆盖安装并保留配对。请勿分发个人测试包。
+5. 旧安装的 `no_backup/revenera_push.json` 包含服务器地址、证书和配对密钥。请勿将它放进 APK、普通数据导出、共享目录或 Git。卸载或清除应用数据会移除它。
+6. FCM 版使用 `com.github.gwx90.revenera.fcm` 并在运行时读取配对。跨包名迁移需要在原项目登记该客户端，核对服务器证书指纹并为新安装恢复所需授权。不要复制旧的 Firebase 安装 ID、令牌或 Android 工作任务。完成新设备同步后，测试一次通知并确认订阅数量。
 
 ### 自动注册协议与升级
 
@@ -150,18 +150,7 @@ docker compose restart follow
 
 ## 可选的 Cloud Run 转发服务
 
-适用于个人设备或小范围分发。拥有 Firebase 项目后，按下列顺序配置。
-
-1. 在 Firebase 为 `com.github.gwx90.revenera` 注册 Android 应用，下载匹配的客户端配置放到 `android/app/google-services.json`。该文件已加入 Git 忽略列表。不要使用服务账号密钥代替客户端文件。
-2. 启用 Firebase Cloud Messaging API。为 Cloud Run 创建专用服务账号，在目标项目仅授予它发送权限 `cloudmessaging.messages.create`。服务使用 [Cloud Run 运行身份](https://docs.cloud.google.com/run/docs/securing/service-identity)从元数据服务获取短期访问令牌。无需向应用、容器或仓库写入私钥。
-3. 在本目录构建并部署 `Dockerfile` 到 Cloud Run。设置环境变量 `GOOGLE_CLOUD_PROJECT` 为 Firebase 项目 ID，初始 `REVENERA_FCM_DEVICES` 留空。只暴露 HTTPS 入口，客户端请求无需 Google 登录，服务按设备指纹筛选。空名单拒绝所有发送。建议限制实例数和入口请求速率，不记录请求体。部署可能产生云服务费用。
-4. 在仓库根目录构建 Android 应用，替换下面的示例域名。地址不得包含账号、查询参数或重定向。
-
-   ```sh
-   flutter build apk --dart-define=REVENERA_FCM_RELAY=https://example.invalid/v1/updates
-   ```
-
-5. 在手机开启「追更通知」，点「FCM 设备指纹」，复制 64 位十六进制字符串。将它写入 Cloud Run 的 `REVENERA_FCM_DEVICES` 环境变量，再部署新修订版。多台设备用英文逗号分隔。重装、清除数据或安装 ID 轮换后需要重新核对指纹，移除旧指纹。未配对或没有 Google Play 服务时仍可使用本机提醒。
+此转发服务只处理旧版客户端已经检测到的更新。仅维护已有部署时才需要保留它。当前 FCM 版的 Firebase 客户端配置来自配对，单独设置 `REVENERA_FCM_RELAY` 无法启用推送。新部署请使用上方的 Docker FCM 方案。
 
 客户端使用 [Firebase 安装 ID](https://firebase.google.com/docs/cloud-messaging/migrate/tokens-to-fids) 注册。发送端只接受 `POST /v1/updates` 的两个字段 `registration`（安装 ID）和 `eventId`（随机事件标识），核对安装 ID 的 SHA-256 指纹后调用 [FCM HTTP v1](https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages)。设备指纹用于限定目标设备，不能代替用户身份认证。此服务不支持任意通知文案或任意收件人，不适合作为开放的多租户推送服务。
 

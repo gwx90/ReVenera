@@ -58,6 +58,14 @@ def verify(apk, edition, abi, code, tools, require_signed, *, dragon=True):
         check(arch == (set(ABIS[1:]) if abi == "universal" else {abi}), "wrong native libraries")
         check(not any(Path(n).name in ("google-services.json", "revenera_push.json")
                       for n in names), "private file")
+        if require_signed:
+            # Flutter can embed the generated registrant URI, and native libraries
+            # can embed the local Cargo registry path. Inspect the actual binaries.
+            for name in names:
+                if name.startswith("lib/") and name.endswith(".so"):
+                    check(not re.search(rb"/(?:Users|home)/(?!runner/)[^/\x00]+/",
+                                        archive.read(name)),
+                          f"personal home path in {name}. Build outside your home directory")
         if edition == "foss":
             check(not re.search(r"com\.google\.(firebase|android\.(gms|c2dm|play))|FollowMessagingService",
                                 manifest), "FCM or Play services in manifest")
@@ -79,6 +87,8 @@ def verify(apk, edition, abi, code, tools, require_signed, *, dragon=True):
 def build(edition, require_signed, *, dragon=True):
     env = dict(os.environ, ORG_GRADLE_PROJECT_reveneraEdition=edition,
                ORG_GRADLE_PROJECT_reveneraDragonIcon=str(dragon).lower())
+    if os.name == "posix" and "RUSTFLAGS" not in env:
+        env.setdefault("CARGO_ENCODED_RUSTFLAGS", f"--remap-path-prefix={Path.home()}=/build")
     subprocess.run(["flutter", "build", "apk", "--release", "--no-pub"],
                    cwd=ROOT, env=env, check=True)
     tools = build_tools()
@@ -90,7 +100,7 @@ def build(edition, require_signed, *, dragon=True):
         verify(apk, edition, abi, int(build_no) * 10 + offset, tools, require_signed,
                dragon=dragon)
         files.append(apk)
-    # Never glob the Gradle output directory. Local and private builds share it.
+    # Copy only the verified artifacts, never stale outputs from another edition.
     dest = ROOT / "build" / ("public" if dragon else "public-no-dragon") / edition / version
     dest.mkdir(parents=True, exist_ok=True)
     for apk in files:

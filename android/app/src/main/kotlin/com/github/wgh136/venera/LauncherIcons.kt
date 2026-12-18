@@ -1,6 +1,8 @@
 package com.github.wgh136.venera
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.app.ActivityManager.TaskDescription
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
@@ -16,6 +18,7 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.drawable.toBitmap
 import java.io.ByteArrayOutputStream
 
 /** The package manager, not synced preferences, owns this device's selection. */
@@ -27,8 +30,8 @@ internal class LauncherIcons(private val context: Activity) {
     }
     private val aliases = mapOf(
         "write" to ComponentName(context, "com.github.wgh136.venera.LauncherWrite"),
-        "classic" to ComponentName(context, context.getString(R.string.launcher_classic_alias)),
-        "dragon" to ComponentName(context, context.getString(R.string.launcher_dragon_alias))
+        "classic" to ComponentName(context, "com.github.wgh136.venera.LauncherAlternate"),
+        "dragon" to ComponentName(context, "com.github.wgh136.venera.LauncherDragon")
     )
 
     private fun enabled(id: String) = when (pm.getComponentEnabledSetting(aliases.getValue(id))) {
@@ -41,6 +44,27 @@ internal class LauncherIcons(private val context: Activity) {
         hasDragon && enabled("dragon") -> "dragon"
         enabled("classic") -> "classic"
         else -> "write"
+    }
+
+    private var taskIcon: Pair<Int, Bitmap>? = null
+
+    // Launcher3's task cache can ignore resource IDs and fall back to the
+    // task root (MainActivity). Supply a bitmap and reuse it across title changes.
+    @Suppress("DEPRECATION")
+    fun taskDescription(source: TaskDescription?): TaskDescription {
+        val icon = when (current()) {
+            "dragon" -> R.mipmap.ic_alternate
+            "classic" -> R.mipmap.ic_launcher
+            else -> R.mipmap.ic_write
+        }
+        val label = source?.label ?: context.applicationInfo.loadLabel(pm).toString()
+        val color = source?.primaryColor ?: 0
+        val bitmap = taskIcon?.takeIf { it.first == icon }?.second ?: run {
+            val size = context.getSystemService(ActivityManager::class.java).launcherLargeIconSize
+            val drawable = requireNotNull(ContextCompat.getDrawable(context, icon))
+            drawable.toBitmap(size, size).also { taskIcon = icon to it }
+        }
+        return TaskDescription(label, bitmap, color)
     }
 
     // Android chooses the starting window before Flutter loads.
@@ -63,7 +87,7 @@ internal class LauncherIcons(private val context: Activity) {
 
     fun options(): Map<String, Any> {
         val selected = current()
-        // Grandfather an already selected private icon without switching it.
+        // Preserve the selection if the launcher state survived a restore.
         if (selected == "dragon" && !preferences.getBoolean("dragon", false)) {
             preferences.edit().putBoolean("dragon", true).apply()
         }

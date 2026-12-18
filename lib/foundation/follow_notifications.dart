@@ -114,7 +114,8 @@ class FollowNotifications {
   }) async {
     if ((await status()).paired) return false;
     final credentials = await invite.redeem();
-    if (credentials['transport'] == 'fcm' && confirmClient != null) {
+    if (credentials['transport'] == 'fcm') {
+      if (confirmClient == null) throw const FollowProjectMismatch();
       if (!await confirmClient(credentials['project']!)) return false;
       // Native Android reads only the selected document. The server never
       // supplies a Firebase API key and never receives the client's file.
@@ -122,10 +123,6 @@ class FollowNotifications {
         throw const FollowProjectMismatch();
       }
       return true;
-    }
-    if (credentials['transport'] == 'fcm' &&
-        await _call<bool>('matchesProject', credentials['project']) != true) {
-      throw const FollowProjectMismatch();
     }
     return await _call<bool>('savePair', credentials) ?? false;
   }

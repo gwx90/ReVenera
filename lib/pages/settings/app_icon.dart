@@ -122,7 +122,7 @@ class _AppIconPickerState extends State<_AppIconPicker> {
               onChanged: (value) => setState(() => themed = value),
             ),
             Text(
-              'Your launcher controls themed colors. Icon changes may take a moment.'
+              'Your launcher controls themed colors. Android settings may still show the default icon.'
                   .tl,
               style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
             ),

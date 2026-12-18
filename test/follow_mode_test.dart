@@ -123,13 +123,13 @@ void main() {
   );
 
   test(
-    'project mismatch stops before saving or requesting an FCM ID',
+    'FCM requires an explicit client import and never uses a compiled project',
     () async {
       await expectLater(
         notifications.savePair(_TestInvite()),
         throwsA(isA<FollowProjectMismatch>()),
       );
-      expect(calls, ['status', 'matchesProject']);
+      expect(calls, ['status']);
     },
   );
 
