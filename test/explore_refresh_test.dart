@@ -62,11 +62,18 @@ Future<void> _pumpRefresh(WidgetTester tester) async {
   await tester.pump();
 }
 
+Future<void> _dragList(WidgetTester tester, Offset offset) async {
+  final target = find.byType(ExpressiveRefreshIndicator);
+  // Desktop scroll views need a frame to switch from mouse to touch physics.
+  // Cancel the initial contact so it cannot open a comic.
+  final touch = await tester.startGesture(tester.getCenter(target));
+  await touch.cancel();
+  await tester.pump();
+  await tester.drag(target, offset);
+}
+
 Future<void> _pull(WidgetTester tester) async {
-  await tester.drag(
-    find.byType(ExpressiveRefreshIndicator),
-    const Offset(0, 350),
-  );
+  await _dragList(tester, const Offset(0, 350));
   await _pumpRefresh(tester);
 }
 
@@ -339,10 +346,7 @@ void main() {
         );
         await tester.pumpWidget(_explore(page));
         await _pumpRefresh(tester);
-        await tester.drag(
-          find.byType(ExpressiveRefreshIndicator),
-          const Offset(0, -180),
-        );
+        await _dragList(tester, const Offset(0, -180));
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
         expect(find.byType(ListLoadingIndicator), findsOneWidget);
