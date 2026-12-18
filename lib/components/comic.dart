@@ -149,7 +149,10 @@ class ComicTile extends StatelessWidget {
     return InkWell(
       borderRadius: BorderRadius.circular(20),
       onTap: _onTap,
-      onLongPress: enableLongPressed ? () => _onLongPressed(context) : null,
+      enableFeedback: !enableLongPressed,
+      onLongPress: enableLongPressed
+          ? AppHaptics.withLongPress(() => _onLongPressed(context))
+          : null,
       onSecondaryTapDown: (detail) => onSecondaryTap(detail, context),
       child: Padding(
         padding: EdgeInsets.symmetric(

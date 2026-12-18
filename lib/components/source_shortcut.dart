@@ -59,6 +59,7 @@ class SourceShortcut extends StatelessWidget {
           : RawTooltip(
               semanticsTooltip: names.join(' · '),
               enableFeedback: false,
+              onTriggered: AppHaptics.longPress,
               hoverDelay: const Duration(milliseconds: 450),
               touchDelay: const Duration(seconds: 3),
               positionDelegate: (box) => positionDependentBox(

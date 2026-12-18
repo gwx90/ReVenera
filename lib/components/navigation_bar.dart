@@ -306,8 +306,8 @@ class NaviPaneState extends State<NaviPane>
           height: _kTopBarHeight,
           child: Row(
             children: [
-              const SizedBox(width: 16),
-              if (home) ...[const _BookMark(), const SizedBox(width: 10)],
+              SizedBox(width: home ? 12 : 16),
+              if (home) ...[const HomeLogo(), const SizedBox(width: 6)],
               Expanded(
                 child: home
                     ? FittedBox(
@@ -394,10 +394,10 @@ class NaviPaneState extends State<NaviPane>
                             ? MainAxisAlignment.start
                             : MainAxisAlignment.center,
                         children: [
-                          if (expanded) const SizedBox(width: 10),
-                          const _BookMark(),
+                          if (expanded) const SizedBox(width: 6),
+                          const HomeLogo(),
                           if (expanded) ...[
-                            const SizedBox(width: 12),
+                            const SizedBox(width: 8),
                             Expanded(
                               child: Text(
                                 App.name,
@@ -436,30 +436,6 @@ class NaviPaneState extends State<NaviPane>
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _BookMark extends StatelessWidget {
-  const _BookMark();
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colorScheme;
-    return Container(
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(
-        color: colors.primary,
-        borderRadius: const BorderRadius.all(Radius.circular(16))
-            .copyWith(bottomRight: const Radius.circular(5)),
-      ),
-      child: ValueListenableBuilder(
-        valueListenable: launcherIcons,
-        builder: (_, icon, _) => icon == null
-            ? Icon(Icons.auto_stories_rounded, size: 23, color: colors.onPrimary)
-            : Image.memory(icon.mask, color: colors.onPrimary, gaplessPlayback: true),
       ),
     );
   }

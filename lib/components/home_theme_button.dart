@@ -46,10 +46,7 @@ class HomeThemeButton extends StatelessWidget {
                 AppHaptics.select();
                 onChanged(dark ? 'light' : 'dark');
               },
-              onLongPress: () {
-                AppHaptics.tap();
-                open?.call();
-              },
+              onLongPress: AppHaptics.withLongPress(open),
               icon: TweenAnimationBuilder<double>(
                 tween: Tween(end: dark ? 0 : 1),
                 duration: reduced

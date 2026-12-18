@@ -515,6 +515,7 @@ class _GalleryModeState extends State<_GalleryMode>
     }
     photoViewController.animateScale?.call(target, zoomPosition);
     isLongPressing = true;
+    AppHaptics.longPress();
   }
 
   @override
@@ -1096,6 +1097,7 @@ class _ContinuousModeState extends State<_ContinuousMode>
     photoViewController.animateScale?.call(target, zoomPosition);
     onScaleUpdate(target);
     isLongPressing = true;
+    AppHaptics.longPress();
   }
 
   @override

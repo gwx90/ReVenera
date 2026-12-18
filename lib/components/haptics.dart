@@ -15,6 +15,18 @@ abstract final class AppHaptics {
 
   static void tap() => _queue(HapticFeedback.lightImpact);
   static void select() => _queue(HapticFeedback.selectionClick);
+  static void longPress() => _queue(_twoPulses);
+
+  static Timer? _secondPulse;
+
+  static Future<void> _twoPulses() {
+    // Start the interval at recognition, independently of platform latency.
+    _secondPulse = Timer(const Duration(milliseconds: 90), () {
+      _secondPulse = null;
+      _queue(HapticFeedback.mediumImpact);
+    });
+    return HapticFeedback.selectionClick();
+  }
 
   /// For controls using a GestureDetector or intentionally suppressing ink.
   static VoidCallback? withTap(VoidCallback? action) {
@@ -25,14 +37,25 @@ abstract final class AppHaptics {
     };
   }
 
+  /// Disable the InkWell's built-in feedback when using this callback.
+  static VoidCallback? withLongPress(VoidCallback? action) {
+    if (action == null) return null;
+    return () {
+      longPress();
+      action();
+    };
+  }
+
   static AsyncCallback? _pending;
 
   // A SwitchListTile can confirm both an ink tap and a value change. Prefer
   // the specific feedback and coalesce only this synchronous interaction.
   static void _queue(AsyncCallback effect) {
     if (!supported) return;
+    _secondPulse?.cancel();
+    _secondPulse = null;
     if (_pending == null) scheduleMicrotask(_play);
-    _pending = effect;
+    if (_pending != _twoPulses) _pending = effect;
   }
 
   static Future<void> _play() async {
@@ -92,8 +115,8 @@ mixin _TapFeedback on InteractiveInkFeature {
 
   @override
   void confirm() {
-    // InkWell also confirms holds, which already get Flutter's long-press
-    // feedback. The splash can start up to kPressTimeout after pointer down.
+    // Long-press handlers own their feedback. A splash can start up to
+    // kPressTimeout after pointer down.
     if (_press.elapsed < kLongPressTimeout - kPressTimeout) AppHaptics.tap();
     super.confirm();
   }

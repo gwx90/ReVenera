@@ -126,7 +126,8 @@ class _TagChip extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onView,
-          onLongPress: copy,
+          enableFeedback: false,
+          onLongPress: AppHaptics.withLongPress(copy),
           onSecondaryTapDown: (details) {
             showMenuX(context, details.globalPosition, [
               if (onView != null)

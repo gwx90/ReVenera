@@ -18,12 +18,20 @@ class LauncherIcons extends ValueNotifier<LauncherIcon?> {
   static const _channel = MethodChannel('venera/method_channel');
   Map<String, LauncherIcon> _icons = {};
   Iterable<LauncherIcon> get choices => _icons.values;
+  bool _hasDragon = false;
+  bool get hasDragon => _hasDragon;
+  LauncherIcon? get dragon => _icons['dragon'];
   bool _switching = false;
 
-  Future<void> load() async {
-    final data = await _channel.invokeMapMethod<String, dynamic>(
-      'getLauncherIcons',
-    );
+  Future<void> load() => _refresh('getLauncherIcons');
+
+  Future<LauncherIcon> unlockDragon() async {
+    if (hasDragon && dragon == null) await _refresh('unlockDragonIcon');
+    return dragon ?? (throw PlatformException(code: 'launcher_icon'));
+  }
+
+  Future<void> _refresh(String method) async {
+    final data = await _channel.invokeMapMethod<String, dynamic>(method);
     if (data == null) return;
     final icons = (data['icons'] as Map).cast<String, Map>();
     _icons = icons.map(
@@ -36,6 +44,7 @@ class LauncherIcons extends ValueNotifier<LauncherIcon?> {
         ),
       ),
     );
+    _hasDragon = data['hasDragon'] == true || dragon != null;
     value = _icons[data['selected']];
   }
 

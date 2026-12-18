@@ -1,0 +1,9 @@
+<resources>
+    <!-- Android persists the chosen splash style by name across updates. -->
+    <style name="ClassicLaunchTheme" parent="@style/LaunchTheme">
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+    </style>
+    <style name="AlternateLaunchTheme" parent="@style/LaunchTheme">
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_alternate</item>
+    </style>
+</resources>

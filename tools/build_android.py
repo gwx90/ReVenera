@@ -24,7 +24,7 @@ def build_tools():
     return max(versions, key=lambda p: tuple(map(int, p.name.split("."))))
 
 
-def verify(apk, edition, abi, code, tools, require_signed):
+def verify(apk, edition, abi, code, tools, require_signed, *, dragon=True):
     def check(ok, issue):
         if not ok:
             raise SystemExit(f"{apk.name}: {issue}")
@@ -37,10 +37,19 @@ def verify(apk, edition, abi, code, tools, require_signed):
     check(f"package: name='{package}' versionCode='{code}'" in info, "wrong package or version")
     check(f"application-label:'ReVenera {edition.upper()}'" in info, "wrong launcher label")
     resources = read("aapt2", "dump", "resources", apk)
-    check(not re.search(r"string/(google_api_key|google_app_id|gcm_defaultSenderId|project_id)\b"
-                        r"|/ic_dragon_", resources), "private project or artwork in public APK")
-    check(re.search(r'string/alternate_icon_id\s+\(\) "classic"', resources), "wrong alternate icon")
+    check(not re.search(r"string/(google_api_key|google_app_id|gcm_defaultSenderId|project_id)\b",
+                        resources), "private Firebase configuration in public APK")
+    alternate = "dragon" if dragon else "classic"
+    check(re.search(rf'string/alternate_icon_id\s+\(\) "{alternate}"', resources),
+          "wrong artwork variant")
+    for layer in ("color", "mono"):
+        check((f"drawable/ic_dragon_{layer}" in resources) == dragon,
+              f"unexpected dragon {layer} layer")
+    if not dragon:
+        check("/ic_dragon_" not in resources, "non-commercial artwork in stripped build")
     manifest = read("aapt", "dump", "xmltree", apk, "AndroidManifest.xml")
+    for alias in ("LauncherWrite", "LauncherAlternate", "LauncherDragon"):
+        check(f"com.github.wgh136.venera.{alias}" in manifest, f"missing {alias}")
     check("androidx.work.WorkManagerInitializer" in manifest, "missing WorkManager")
     check("FirebaseInitProvider" not in manifest, "automatic Firebase initialization")
     with zipfile.ZipFile(apk) as archive:
@@ -67,8 +76,9 @@ def verify(apk, edition, abi, code, tools, require_signed):
         check("CN=Android Debug" not in cert, "debug certificate in release")
 
 
-def build(edition, require_signed):
-    env = dict(os.environ, ORG_GRADLE_PROJECT_reveneraEdition=edition)
+def build(edition, require_signed, *, dragon=True):
+    env = dict(os.environ, ORG_GRADLE_PROJECT_reveneraEdition=edition,
+               ORG_GRADLE_PROJECT_reveneraDragonIcon=str(dragon).lower())
     subprocess.run(["flutter", "build", "apk", "--release", "--no-pub"],
                    cwd=ROOT, env=env, check=True)
     tools = build_tools()
@@ -77,10 +87,11 @@ def build(edition, require_signed):
     files = []
     for offset, abi in enumerate(ABIS):
         apk = OUTPUT / f"ReVenera-{version}-{edition}-{abi}.apk"
-        verify(apk, edition, abi, int(build_no) * 10 + offset, tools, require_signed)
+        verify(apk, edition, abi, int(build_no) * 10 + offset, tools, require_signed,
+               dragon=dragon)
         files.append(apk)
     # Never glob the Gradle output directory. Local and private builds share it.
-    dest = ROOT / "build/public" / edition / version
+    dest = ROOT / "build" / ("public" if dragon else "public-no-dragon") / edition / version
     dest.mkdir(parents=True, exist_ok=True)
     for apk in files:
         shutil.copy2(apk, dest / apk.name)
@@ -91,6 +102,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("edition", choices=["foss", "fcm", "both"], default="both", nargs="?")
     parser.add_argument("--require-signed", action="store_true", help="reject unsigned and debug APKs")
+    parser.add_argument("--no-dragon", action="store_true",
+                        help="omit the non-commercial White Dragon artwork and unlock action")
     args = parser.parse_args()
     for item in (["foss", "fcm"] if args.edition == "both" else [args.edition]):
-        build(item, args.require_signed)
+        build(item, args.require_signed, dragon=not args.no_dragon)

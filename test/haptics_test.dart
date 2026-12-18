@@ -117,7 +117,7 @@ void main() {
     expect(pulses, [select, select]);
   });
 
-  testWidgets('long press keeps only platform feedback', (tester) async {
+  testWidgets('ordinary ink keeps just the platform hold', (tester) async {
     await show(
       tester,
       InkWell(onTap: () {}, onLongPress: () {}, child: const Text('Hold')),
@@ -130,6 +130,52 @@ void main() {
     await pointer.up();
     await tester.pumpAndSettle();
     expect(pulses, [null]);
+  });
+
+  testWidgets('accepted holds emit one pair without extra ink feedback', (
+    tester,
+  ) async {
+    var actions = 0;
+    await show(
+      tester,
+      InkWell(
+        enableFeedback: false,
+        onTap: () {},
+        onLongPress: AppHaptics.withLongPress(() => actions++),
+        child: const Text('Hold'),
+      ),
+    );
+    await tester.longPress(find.text('Hold'));
+    await tester.pumpAndSettle();
+    expect(actions, 1);
+    expect(pulses, [select, 'HapticFeedbackType.mediumImpact']);
+    expect(AppHaptics.withLongPress(null), isNull);
+
+    pulses.clear();
+    appdata.settings['hapticFeedback'] = false;
+    await tester.longPress(find.text('Hold'));
+    await tester.pumpAndSettle();
+    expect(actions, 2);
+    expect(pulses, isEmpty);
+  });
+
+  testWidgets('muting or a new action cancels a pending second pulse', (
+    tester,
+  ) async {
+    AppHaptics.longPress();
+    await tester.pump();
+    expect(pulses, [select]);
+    appdata.settings['hapticFeedback'] = false;
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(pulses, [select]);
+
+    appdata.settings['hapticFeedback'] = true;
+    AppHaptics.longPress();
+    await tester.pump();
+    AppHaptics.tap();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(pulses, [select, select, tap]);
   });
 
   testWidgets('floating destinations and separate search pulse once', (

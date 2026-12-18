@@ -46,7 +46,7 @@ Android 用户可在「首页 → 追更」选择收藏夹，打开「追更通�
 轻点首页「漫画源」右侧的太阳或月亮，可以切换浅色和深色模式。长按按钮可选择「跟随系统」。这两种操作与「设置 → 外观」中的主题模式同步，保留当前配色。
 
 - **莫奈取色**在 Android 12 及以上使用系统壁纸配色。点选色块可改用固定颜色，关闭莫奈取色时会恢复上次手选的颜色。
-- **触感反馈**在 Android 和 iOS 上默认开启，可在「设置 → 外观」中关闭。点按按钮时轻震，切换选项或松开滑杆时给一次更轻的反馈。
+- **触感反馈**在 Android 和 iOS 上默认开启，可在「设置 → 外观」中关闭。点按按钮时轻震一次，长按漫画源预览、漫画封面等控件时先轻后重，两次相隔约 90 毫秒。切换选项或松开滑杆时会有一次更轻的反馈。
 - **悬浮底栏**默认关闭。开启后，在窄屏上轻点标签或左右拖动底栏即可切页。选中底色会包住图标和文字。选中动效和页面转场参考了 [PixelPlayer](https://github.com/PixelPlayerHQ/PixelPlayer)。宽屏仍显示侧栏。
 - **在底栏旁显示搜索**仅在开启悬浮底栏后可见，默认开启。点右侧的花形搜索按钮，底栏会原位展开为搜索框。单源和聚合搜索的结果页都保留底部输入框，改词后点放大镜或用键盘提交即可重搜。单源结果页还可以点筛选图标切换漫画源。退出搜索时底栏收回，保留原来的标签页和每日推荐位置。单独关闭此选项可保留悬浮底栏，并将搜索按钮移回顶栏。
 
@@ -76,7 +76,16 @@ Android 用户可在「首页 → 追更」选择收藏夹，打开「追更通�
 
 需要即时推送时，安装 FCM 版，在自己的 Firebase 项目中登记上表的 FCM 包名，按[自建 FCM 推送说明](tools/fcm_relay/README.md#可选的自建-fcm-推送)部署。在手机上扫码、核对项目并导入该 Android 应用的 `google-services.json`，无需自行编译。私钥只能存放在服务器上。
 
-在「设置 → 外观 → 应用图标」中点选图标即可切换，选择只保存在当前设备。公开版提供「合写」和「经典 V」。面板内可预览主题配色，实际显示取决于桌面启动器的主题图标设置。
+在「设置 → 外观 → 应用图标」中可以切换「合写」和「经典 V」。在 Android 12 及以上版本，从桌面冷启动时，启动页图标会跟随这里的选择。面板内可预览主题配色，实际显示取决于桌面启动器的主题图标设置。
+
+<details>
+<summary>白龙娘彩蛋与图标署名</summary>
+
+在首页左上角连续轻点 ReVenera 标志 8 次，即可解锁「白龙娘」。选「先不换」会保留当前图标，之后可在「设置 → 外观 → 应用图标」里切换。解锁和图标选择只保存在本机。
+
+白龙娘的角色原设来自 [ZipZipPipe《龙娘三视图》](https://www.bilibili.com/opus/1238613841710940181)。ReVenera 图标经 AI 辅助改绘。原作者允许非商业用途。[彩色与单色图标](android/app/src/dragonIcons/res/drawable-xxxhdpi) 仅供非商业使用，单独标注，与程序代码的 GPLv3 许可分开。两个公开版的默认安装包都含有这两张图，即使没有解锁彩蛋也是如此。
+
+</details>
 
 两个公开版可以和原版 Venera、原有私人版（`com.github.gwx90.revenera`）并存，数据目录和通知权限相互独立。切换版本时，先在原应用「设置 → 应用」导出数据，保留备份后在新版本导入。单独保存本地漫画和下载目录，确认数据完整前请保留原应用。服务器配对及授权不会随备份迁移。
 
@@ -106,10 +115,12 @@ python3 tools/build_android.py
 
 没有签名配置时输出未签名的 Release 包。对外发布前配置自己的签名和 `android/key.properties`，运行 `python3 tools/build_android.py both --require-signed` 拒绝未签名包和默认调试签名。不要提交密钥。GitHub Actions 的 Android 任务分别构建两版，发布 Release 时须提供 `ANDROID_KEYSTORE`（Base64）及 `ANDROID_KEY_PROPERTIES`，两个任务均通过检查后才上传 APK。
 
-从源码构建 FOSS 版时，分发商可显式指定以下命令，或在 Gradle 中设置 `-PreveneraEdition=foss`。该构建无需下载 Firebase 依赖，也无需 `android/app/src/fcm`、`android/app/src/publicFcm` 和 `android/app/src/dragonIcons`。
+需要完全排除非商业素材时，请使用 `python3 tools/build_android.py foss --no-dragon`。该选项同样支持 `fcm` 和 `both`，结果单独存放在 `build/public-no-dragon/`。这种构建只提供「合写」和「经典 V」，不包含白龙娘图标或解锁入口，可以在移除 `android/app/src/dragonIcons` 的源码树中构建。
+
+直接用 Flutter 构建不含非商业素材和 Firebase 依赖的 FOSS 版时，可运行以下命令。此配置也无需 `android/app/src/fcm` 和 `android/app/src/publicFcm`。
 
 ```sh
-ORG_GRADLE_PROJECT_reveneraEdition=foss flutter build apk --release --no-pub
+ORG_GRADLE_PROJECT_reveneraEdition=foss ORG_GRADLE_PROJECT_reveneraDragonIcon=false flutter build apk --release --no-pub
 ```
 
 直接调用 Flutter 时还可选择 `fcm` 或 `private`。未指定时，干净检出默认构建 FOSS，已有 `android/app/google-services.json` 的私人工作区沿用私人版。旧参数 `ORG_GRADLE_PROJECT_reveneraNoFirebase=true` 仍可强制使用 FOSS。公开发布请使用上述脚本，避免混入私人构建产物。

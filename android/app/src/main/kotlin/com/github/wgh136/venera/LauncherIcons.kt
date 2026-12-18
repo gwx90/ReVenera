@@ -1,5 +1,6 @@
 package com.github.wgh136.venera
 
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
@@ -7,6 +8,7 @@ import android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
 import android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
 import android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
 import android.content.pm.PackageManager.DONT_KILL_APP
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.AdaptiveIconDrawable
@@ -17,12 +19,16 @@ import androidx.core.graphics.createBitmap
 import java.io.ByteArrayOutputStream
 
 /** The package manager, not synced preferences, owns this device's selection. */
-internal class LauncherIcons(private val context: Context) {
+internal class LauncherIcons(private val context: Activity) {
     private val pm = context.packageManager
-    private val alternate = context.getString(R.string.alternate_icon_id)
+    private val hasDragon = context.getString(R.string.alternate_icon_id) == "dragon"
+    private val preferences by lazy {
+        context.getSharedPreferences("launcher_icons", Context.MODE_PRIVATE)
+    }
     private val aliases = mapOf(
         "write" to ComponentName(context, "com.github.wgh136.venera.LauncherWrite"),
-        alternate to ComponentName(context, "com.github.wgh136.venera.LauncherAlternate")
+        "classic" to ComponentName(context, context.getString(R.string.launcher_classic_alias)),
+        "dragon" to ComponentName(context, context.getString(R.string.launcher_dragon_alias))
     )
 
     private fun enabled(id: String) = when (pm.getComponentEnabledSetting(aliases.getValue(id))) {
@@ -31,47 +37,86 @@ internal class LauncherIcons(private val context: Context) {
         else -> false
     }
 
+    private fun current(): String = when {
+        hasDragon && enabled("dragon") -> "dragon"
+        enabled("classic") -> "classic"
+        else -> "write"
+    }
+
+    // Android chooses the starting window before Flutter loads.
+    fun syncSplashTheme(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+        val theme = when (current()) {
+            "dragon" -> R.style.AlternateLaunchTheme
+            "classic" -> R.style.ClassicLaunchTheme
+            else -> Resources.ID_NULL
+        }
+        context.splashScreen.setSplashScreenTheme(theme)
+        return theme != Resources.ID_NULL
+    }
+
+    fun unlockDragon(): Map<String, Any> {
+        check(hasDragon) { "Icon unavailable" }
+        preferences.edit().putBoolean("dragon", true).apply()
+        return options()
+    }
+
     fun options(): Map<String, Any> {
-        // A pre-33 process can be interrupted between the two package manager calls.
-        val alternateEnabled = enabled(alternate)
-        val selected = if (alternateEnabled) alternate else "write"
-        if (enabled("write") == alternateEnabled) select(selected)
-        return mapOf(
-            "selected" to selected,
-            "icons" to mapOf(
-                "write" to option(R.mipmap.ic_write, R.drawable.ic_write_mark),
-                alternate to option(R.mipmap.ic_alternate, R.drawable.ic_alt_mark)
-            )
+        val selected = current()
+        // Grandfather an already selected private icon without switching it.
+        if (selected == "dragon" && !preferences.getBoolean("dragon", false)) {
+            preferences.edit().putBoolean("dragon", true).apply()
+        }
+        // Repair interrupted pre-33 switches and upgrades to a build without the artwork.
+        if (aliases.keys.any { enabled(it) != (it == selected) }) select(selected)
+        val icons = linkedMapOf(
+            "write" to option(R.mipmap.ic_write, R.drawable.ic_write_mark),
+            "classic" to option(R.mipmap.ic_launcher, R.mipmap.ic_launcher_monochrome)
         )
+        if (hasDragon && preferences.getBoolean("dragon", false)) {
+            icons["dragon"] = option(R.mipmap.ic_alternate, R.drawable.ic_alt_mark)
+        }
+        return mapOf("selected" to selected, "icons" to icons, "hasDragon" to hasDragon)
     }
 
     fun select(id: String?): String {
         require(id != null && id in aliases) { "Unknown launcher icon" }
-        val other = if (id == "write") alternate else "write"
+        require(id != "dragon" || (hasDragon && preferences.getBoolean("dragon", false))) {
+            "Icon unavailable"
+        }
+        val previous = aliases.keys.filter { it != id && enabled(it) }
+        val wasEnabled = enabled(id)
         val target = aliases.getValue(id)
-        val previous = aliases.getValue(other)
-        if (enabled(id) && !enabled(other)) return id
-        if (Build.VERSION.SDK_INT >= 33) {
-            pm.setComponentEnabledSettings(
-                listOf(
-                    PackageManager.ComponentEnabledSetting(target, COMPONENT_ENABLED_STATE_ENABLED, DONT_KILL_APP),
-                    PackageManager.ComponentEnabledSetting(previous, COMPONENT_ENABLED_STATE_DISABLED, DONT_KILL_APP)
+        if (!wasEnabled || previous.isNotEmpty()) {
+            if (Build.VERSION.SDK_INT >= 33) {
+                pm.setComponentEnabledSettings(
+                    (listOf(id) + previous).map { key ->
+                        PackageManager.ComponentEnabledSetting(
+                            aliases.getValue(key),
+                            if (key == id) COMPONENT_ENABLED_STATE_ENABLED else COMPONENT_ENABLED_STATE_DISABLED,
+                            DONT_KILL_APP
+                        )
+                    }
                 )
-            )
-        } else {
-            // Enable first so even a failed switch leaves a working launcher.
-            val wasEnabled = enabled(id)
-            pm.setComponentEnabledSetting(target, COMPONENT_ENABLED_STATE_ENABLED, DONT_KILL_APP)
-            try {
-                pm.setComponentEnabledSetting(previous, COMPONENT_ENABLED_STATE_DISABLED, DONT_KILL_APP)
-            } catch (failure: RuntimeException) {
-                if (!wasEnabled && enabled(other)) {
-                    pm.setComponentEnabledSetting(target, COMPONENT_ENABLED_STATE_DISABLED, DONT_KILL_APP)
+            } else {
+                // Enable first so even a failed switch leaves a working launcher.
+                pm.setComponentEnabledSetting(target, COMPONENT_ENABLED_STATE_ENABLED, DONT_KILL_APP)
+                try {
+                    for (key in previous) {
+                        pm.setComponentEnabledSetting(
+                            aliases.getValue(key), COMPONENT_ENABLED_STATE_DISABLED, DONT_KILL_APP
+                        )
+                    }
+                } catch (failure: RuntimeException) {
+                    if (!wasEnabled && previous.any(::enabled)) {
+                        pm.setComponentEnabledSetting(target, COMPONENT_ENABLED_STATE_DISABLED, DONT_KILL_APP)
+                    }
+                    throw failure
                 }
-                throw failure
             }
         }
-        check(enabled(id) && !enabled(other)) { "Launcher did not apply icon" }
+        check(aliases.keys.all { enabled(it) == (it == id) }) { "Launcher did not apply icon" }
+        syncSplashTheme()
         return id
     }
 
@@ -82,7 +127,7 @@ internal class LauncherIcons(private val context: Context) {
             (icon as? AdaptiveIconDrawable)?.monochrome
         } else null
         val mask = monochrome ?: requireNotNull(ContextCompat.getDrawable(context, fallbackMaskId))
-        val fullLayer = monochrome != null || (iconId == R.mipmap.ic_alternate && alternate == "classic")
+        val fullLayer = monochrome != null || iconId == R.mipmap.ic_launcher
         return mapOf("image" to preview(icon), "mask" to preview(mask, fullLayer))
     }
 

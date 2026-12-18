@@ -38,6 +38,11 @@ import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : FlutterFragmentActivity() {
+    companion object {
+        internal var startedInProcess = false
+            private set
+    }
+
     override fun createFlutterFragment(): FlutterFragment {
         val fragment = super.createFlutterFragment()
         if (Build.VERSION.SDK_INT < 34) return fragment
@@ -79,6 +84,7 @@ class MainActivity : FlutterFragmentActivity() {
             intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        startedInProcess = true
         openUpdates = savedInstanceState?.getBoolean("openUpdates") ?: isUpdateTap(intent)
         super.onCreate(savedInstanceState)
 
@@ -224,14 +230,14 @@ class MainActivity : FlutterFragmentActivity() {
         ).setMethodCallHandler { call, res ->
             when (call.method) {
                 "androidEdition" -> res.success(getString(R.string.build_edition))
-                "getLauncherIcons", "setLauncherIcon" -> {
+                "getLauncherIcons", "unlockDragonIcon", "setLauncherIcon" -> {
                     try {
-                        val icons = LauncherIcons(applicationContext)
-                        if (call.method == "getLauncherIcons") {
-                            res.success(icons.options())
-                        } else {
-                            res.success(icons.select(call.arguments as? String))
-                        }
+                        val icons = LauncherIcons(this@MainActivity)
+                        res.success(when (call.method) {
+                            "getLauncherIcons" -> icons.options()
+                            "unlockDragonIcon" -> icons.unlockDragon()
+                            else -> icons.select(call.arguments as? String)
+                        })
                     } catch (e: RuntimeException) {
                         res.error("launcher_icon", e.message, null)
                     }

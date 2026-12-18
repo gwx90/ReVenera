@@ -60,7 +60,7 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.NoDisplay" />
-        <!-- Keep both component names stable across upgrades and build variants. -->
+        <!-- Each app ID keeps the same component names across upgrades. -->
         <activity-alias
             android:name=".LauncherWrite"
             android:targetActivity=".LauncherActivity"
@@ -73,7 +73,18 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name=".LauncherAlternate"
+            android:name="${classicAlias}"
+            android:targetActivity=".LauncherActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="${dragonAlias}"
             android:targetActivity=".LauncherActivity"
             android:enabled="false"
             android:exported="true"

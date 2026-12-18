@@ -86,9 +86,12 @@ class _AppIconPickerState extends State<_AppIconPicker> {
               valueListenable: launcherIcons,
               builder: (context, selected, _) => LayoutBuilder(
                 builder: (context, box) {
-                  final width = box.maxWidth >= 256
-                      ? (box.maxWidth - 12) / 2
-                      : box.maxWidth;
+                  final three =
+                      launcherIcons.choices.length == 3 &&
+                      box.maxWidth >= 300 &&
+                      MediaQuery.textScalerOf(context).scale(14) <= 17;
+                  final columns = three ? 3 : (box.maxWidth >= 256 ? 2 : 1);
+                  final width = (box.maxWidth - 12 * (columns - 1)) / columns;
                   return Wrap(
                     spacing: 12,
                     runSpacing: 12,
@@ -123,6 +126,7 @@ class _AppIconPickerState extends State<_AppIconPicker> {
                   .tl,
               style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
             ),
+            if (launcherIcons.dragon != null) const DragonCredit(),
           ],
         ),
       ),
@@ -148,7 +152,7 @@ class _AppIconPickerState extends State<_AppIconPicker> {
             alignment: Alignment.topCenter,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(8, 30, 8, 16),
+                padding: const EdgeInsets.fromLTRB(6, 30, 6, 16),
                 child: Column(
                   children: [
                     AnimatedSwitcher(

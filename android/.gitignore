@@ -13,6 +13,8 @@ google-services.json
 **/*.keystore
 **/*.jks
 /app/.cxx/
-/app/src/dragonIcons/res/drawable-xxxhdpi/
+/app/src/dragonIcons/res/drawable-xxxhdpi/*
+!/app/src/dragonIcons/res/drawable-xxxhdpi/ic_dragon_color.png
+!/app/src/dragonIcons/res/drawable-xxxhdpi/ic_dragon_mono.png
 /build/
 /.kotlin/

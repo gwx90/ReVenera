@@ -197,7 +197,10 @@ extension _DetailsHeader on _ComicPageState {
                       type: MaterialType.transparency,
                       child: InkWell(
                         onTap: () => _viewCover(context),
-                        onLongPress: () => _saveCover(context),
+                        enableFeedback: false,
+                        onLongPress: AppHaptics.withLongPress(
+                          () => _saveCover(context),
+                        ),
                       ),
                     ),
                 ],
@@ -554,7 +557,8 @@ class _DetailAction {
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onPressed,
-            onLongPress: onLongPress,
+            enableFeedback: onLongPress == null,
+            onLongPress: AppHaptics.withLongPress(onLongPress),
             child: Padding(
               padding: EdgeInsets.symmetric(
                 vertical: horizontal ? 14 : 10,

@@ -1,0 +1,5 @@
+<resources>
+    <string name="alternate_icon_id" translatable="false">dragon</string>
+    <color name="ic_dragon_background">#5438BB</color>
+    <item type="drawable" name="ic_alt_mark">@drawable/ic_dragon_mono</item>
+</resources>

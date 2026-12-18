@@ -76,12 +76,14 @@ class FlyoutState extends State<Flyout> {
 
   @override
   Widget build(BuildContext context) {
+    final hold = widget.enableLongPress ? AppHaptics.withLongPress(show) : null;
     if (widget.withInkWell) {
       return InkWell(
         borderRadius: BorderRadius.circular(widget.borderRadius),
         onTap: widget.enableTap ? show : null,
         onDoubleTap: widget.enableDoubleTap ? show : null,
-        onLongPress: widget.enableLongPress ? show : null,
+        enableFeedback: hold == null,
+        onLongPress: hold,
         onSecondaryTap: widget.enableSecondaryTap ? show : null,
         child: widget.child,
       );
@@ -89,7 +91,7 @@ class FlyoutState extends State<Flyout> {
     return GestureDetector(
       onTap: widget.enableTap ? AppHaptics.withTap(show) : null,
       onDoubleTap: widget.enableDoubleTap ? show : null,
-      onLongPress: widget.enableLongPress ? show : null,
+      onLongPress: hold,
       onSecondaryTap: widget.enableSecondaryTap ? show : null,
       child: widget.child,
     );

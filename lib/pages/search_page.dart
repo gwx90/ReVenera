@@ -698,14 +698,15 @@ class _SearchHistoryState extends State<_SearchHistory> {
         onTap: () {
           widget.search(appdata.searchHistory[index]);
         },
-        onLongPress: () {
+        enableFeedback: false,
+        onLongPress: AppHaptics.withLongPress(() {
           var renderBox = context.findRenderObject() as RenderBox;
           var offset = renderBox.localToGlobal(Offset.zero);
           showMenu(Offset(
             offset.dx + renderBox.size.width / 2 - 121,
             offset.dy + renderBox.size.height - 8,
           ));
-        },
+        }),
         onSecondaryTapUp: (details) {
           showMenu(details.globalPosition);
         },

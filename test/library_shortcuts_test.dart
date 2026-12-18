@@ -10,6 +10,10 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final taps = <LibraryEntry>[];
   final pulses = <Object?>[];
+  const hold = [
+    'HapticFeedbackType.selectionClick',
+    'HapticFeedbackType.mediumImpact',
+  ];
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
@@ -89,7 +93,7 @@ void main() {
     await tester.longPress(button);
     await tester.pumpAndSettle();
     expect(modes, ['light']);
-    expect(pulses, ['HapticFeedbackType.lightImpact']);
+    expect(pulses, hold);
     pulses.clear();
     appdata.settings['hapticFeedback'] = false;
     await tester.tap(find.text('Dark'.tl));
@@ -148,13 +152,22 @@ void main() {
       await finger.cancel();
       await tester.pumpAndSettle();
       expect(tester.getTopLeft(title), origin);
-      await tester.longPress(title);
+      expect(pulses, isEmpty);
+      final held = await tester.startGesture(tester.getCenter(title));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(pulses, [hold.first]);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(pulses, [hold.first]);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(pulses, hold);
+      await held.up();
       await tester.pumpAndSettle();
       for (final name in names) {
         expect(find.text(name), findsOneWidget);
       }
       expect(opens, 0);
-      expect(pulses, isEmpty);
+      expect(pulses, hold);
+      pulses.clear();
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.arrow_forward_rounded));
@@ -169,6 +182,15 @@ void main() {
       await tap.up();
       await tester.pumpAndSettle();
       expect(opens, 2);
+      pulses.clear();
+      appdata.settings['hapticFeedback'] = false;
+      await tester.longPress(title);
+      await tester.pumpAndSettle();
+      expect(find.text(names.last), findsOneWidget);
+      expect(pulses, isEmpty);
+      expect(opens, 2);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
     },
   );
 

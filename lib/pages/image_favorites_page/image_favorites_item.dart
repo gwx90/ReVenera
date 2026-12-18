@@ -130,7 +130,8 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
         onSecondaryTapDown: onSecondaryTap,
-        onLongPress: onLongPress,
+        enableFeedback: false,
+        onLongPress: AppHaptics.withLongPress(onLongPress),
         onTap: () {
           if (widget.multiSelectMode) {
             for (var ele in widget.imageFavoritesComic.images) {
@@ -188,9 +189,8 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
           goReaderPage(widget.imageFavoritesComic, image.ep, curPage);
         }
       },
-      onLongPress: () {
-        goPhotoView(image);
-      },
+      enableFeedback: false,
+      onLongPress: AppHaptics.withLongPress(() => goPhotoView(image)),
       borderRadius: BorderRadius.circular(8),
       child: Container(
         width: 98,

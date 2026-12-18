@@ -45,8 +45,12 @@ def withMessaging = edition != "foss"
 if (privateBuild && !googleServices.isFile()) {
     throw new GradleException("Private builds require android/app/google-services.json")
 }
-def withDragonIcon = privateBuild && ["color", "mono"].every {
+// Artwork is independent of the Firebase client and can be excluded entirely.
+def withDragonIcon = providers.gradleProperty("reveneraDragonIcon").getOrElse("true") == "true"
+if (withDragonIcon && !["color", "mono"].every {
     file("src/dragonIcons/res/drawable-xxxhdpi/ic_dragon_${it}.png").isFile()
+}) {
+    throw new GradleException("Missing optional artwork. Use -PreveneraDragonIcon=false to omit it.")
 }
 
 // Use JDK 25 to build, with Java and Kotlin targeting Java 17 for Android.
@@ -108,6 +112,14 @@ android {
         applicationId = "com.github.gwx90.revenera" + (privateBuild ? "" : ".${edition}")
         manifestPlaceholders["appLabel"] = privateBuild ? "ReVenera" : "ReVenera ${edition.toUpperCase(Locale.ROOT)}"
         resValue "string", "build_edition", edition
+        // Android preserves component states across upgrades. In 1.6.4 the
+        // Alternate alias meant White Dragon on private installs, Classic V elsewhere.
+        ["classic": privateBuild ? "Classic" : "Alternate",
+         "dragon": privateBuild ? "Alternate" : "Dragon"].each { icon, suffix ->
+            def component = "com.github.wgh136.venera.Launcher${suffix}"
+            manifestPlaceholders["${icon}Alias".toString()] = component
+            resValue "string", "launcher_${icon}_alias", component
+        }
         if (edition == "fcm") {
             manifestPlaceholders["applicationName"] = "com.github.wgh136.venera.PairedFcmApplication"
         }
