@@ -93,6 +93,20 @@ FOSS、FCM 和已停止构建的旧私人版拥有独立的包名、数据目录
 2. 在目标版本配对服务器之前导入，核对历史、收藏和追更文件夹。代理、访问验证、WebDAV 和图标需要单独确认。
 3. 原有推送配对、来源授权和 Firebase 安装 ID 不随普通备份迁移。按[推送说明](tools/fcm_relay/README.md)为新安装配对，仅授权所需来源。确认通知送达后再处理旧应用。
 
+## GitHub Actions 构建
+
+打开 [Actions → Build Android APKs](https://github.com/gwx90/ReVenera/actions/workflows/android.yml)，点 **Run workflow**，选择 `master` 分支。工作流只构建 Android，完成后从该次运行的 **Artifacts** 下载，不会创建或修改 Release。
+
+| 选项 | 用法 |
+| --- | --- |
+| 构建版本 | `both` 同时构建 FOSS 和 FCM，也可单选 `foss` 或 `fcm`。 |
+| 排除白龙娘 | 勾选后移除非商业图标和解锁入口，产物名称带 `-no-dragon`。 |
+| 申请正式签名 | 勾选后先编译。维护者核对提交和未签名包后，在 **Review deployments** 中批准 `android-signing`，独立任务才会签名。 |
+
+`master` 收到应用代码、资源、依赖或 Android 构建配置的更新时，自动构建两版。每版有通用、ARM64、ARMv7 和 x86_64 四个 APK，压缩包内附 `SHA256SUMS`。自动构建的 `unsigned-*` 保留 7 天，无法直接安装。需要覆盖正式版时，请下载 `signed-*`（保留 14 天），选择与已安装版本相同的版本类型、架构及相同或更高的版本号。
+
+编译任务无需密钥或 Firebase 配置。正式签名任务仅使用受保护环境里的公开版签名库和口令，校验证书与历史发行版一致。Fork 可以直接构建未签名包，使用自己的发行证书时应独立配置环境保护、签名库和证书指纹。
+
 ## 本地构建
 
 使用 Flutter 3.50.1（Dart 3.14）和 [rustup](https://rustup.rs/)。Rust 版本及交叉编译目标见 [rust-toolchain.toml](rust-toolchain.toml)。如同时安装了多套 Rust，请确保 rustup 的工具目录在 PATH 中排在其他 Rust 发行版之前。
@@ -117,7 +131,7 @@ python3 tools/build_android.py
 
 脚本使用 Python 3 和 Android SDK Build Tools，依次构建并核验两个公开版。每版在 `build/public/<版本类型>/<版本号>/` 下生成 ARM64、ARMv7、x86_64 和通用 APK。只构建一版时使用 `python3 tools/build_android.py foss` 或 `python3 tools/build_android.py fcm`。两版均忽略工作区的私人 Firebase 项目和私人图标。
 
-没有签名配置时输出未签名的 Release 包。Flutter 可能在编译产物中保留本机构建路径。在 macOS 或 Linux 上本地发行时，建议从个人主目录之外的干净副本构建。脚本会检查签名发行包的原生库中是否包含个人主目录路径。对外发布前配置自己的签名和 `android/key.properties`，运行 `python3 tools/build_android.py both --require-signed` 拒绝未签名包和默认调试签名。不要提交密钥。GitHub Actions 的 Android 任务分别构建两版，发布 Release 时须提供 `ANDROID_KEYSTORE`（Base64）及 `ANDROID_KEY_PROPERTIES`，两个任务均通过检查后才上传 APK。
+没有签名配置时输出未签名的 Release 包。Flutter 可能在编译产物中保留本机构建路径。在 macOS 或 Linux 上本地发行时，建议从个人主目录之外的干净副本构建。脚本会检查签名发行包的原生库中是否包含个人主目录路径。对外发布前配置自己的签名和 `android/key.properties`，运行 `python3 tools/build_android.py both --require-signed` 拒绝未签名包和默认调试签名。不要提交密钥。
 
 需要完全排除非商业素材时，请使用 `python3 tools/build_android.py foss --no-dragon`。该选项同样支持 `fcm` 和 `both`，结果单独存放在 `build/public-no-dragon/`。这种构建只提供「合写」和「经典 V」，不包含白龙娘图标或解锁入口，可以在移除 `android/app/src/dragonIcons` 的源码树中构建。
 

@@ -1,0 +1,170 @@
+name: Build Android APKs
+run-name: Android · ${{ inputs.edition || 'both' }} · ${{ inputs.no_dragon && 'no-dragon' || 'standard' }} · ${{ inputs.sign && 'sign after review' || 'unsigned' }}
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - .github/workflows/android.yml
+      - android/**
+      - assets/**
+      - lib/**
+      - pubspec.yaml
+      - pubspec.lock
+      - rust-toolchain.toml
+      - tools/build_android.py
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: 构建版本
+        required: true
+        type: choice
+        options: [both, foss, fcm]
+        default: both
+      no_dragon:
+        description: 排除白龙娘图标和解锁入口
+        type: boolean
+        default: false
+      sign:
+        description: 申请正式签名（仅 master，需要在构建完成后审批）
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  build:
+    name: Build ${{ matrix.edition }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: ${{ fromJSON(inputs.edition == 'foss' && '["foss"]' || inputs.edition == 'fcm' && '["fcm"]' || '["foss","fcm"]') }}
+    steps:
+      - name: Check signing request
+        if: inputs.sign && github.ref != 'refs/heads/master'
+        run: |
+          echo '::error::Select the master branch to request release signing.'
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version-file: pubspec.yaml
+      - name: Prepare Android and Rust toolchains
+        run: |
+          flutter config --jdk-dir="$JAVA_HOME"
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          rustup show
+          flutter pub get --enforce-lockfile
+      - name: Build and audit four unsigned APKs
+        env:
+          EDITION: ${{ matrix.edition }}
+          NO_DRAGON: ${{ inputs.no_dragon || false }}
+        run: |
+          set -euo pipefail
+          test ! -e android/key.properties
+          args=("$EDITION")
+          base=build/public
+          if [[ "$NO_DRAGON" == true ]]; then
+            args+=(--no-dragon)
+            base=build/public-no-dragon
+          fi
+          python3 tools/build_android.py "${args[@]}"
+          mkdir output
+          cp "$base/$EDITION"/*/*.apk output/
+          cd output
+          apks=(ReVenera-*.apk)
+          [[ ${#apks[@]} == 4 ]]
+          sha256sum "${apks[@]}" | tee SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-${{ matrix.edition }}${{ inputs.no_dragon && '-no-dragon' || '' }}
+          path: output/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    name: Sign reviewed APKs
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    environment: android-signing
+    steps:
+      # No checkout or build scripts in the signing job. Only accept this run's artifacts.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: unsigned-*
+          path: unsigned
+      - name: Check requested editions and unsigned digests
+        env:
+          EDITION: ${{ inputs.edition }}
+          SUFFIX: ${{ inputs.no_dragon && '-no-dragon' || '' }}
+        run: |
+          set -euo pipefail
+          sdkmanager "build-tools;36.0.0"
+          editions=("$EDITION")
+          if [[ "$EDITION" == both ]]; then editions=(foss fcm); fi
+          mkdir verified
+          for edition in "${editions[@]}"; do
+            dir="unsigned/unsigned-$edition$SUFFIX"
+            (cd "$dir" && sha256sum --check --strict SHA256SUMS)
+            for abi in universal armeabi-v7a arm64-v8a x86_64; do
+              files=("$dir"/ReVenera-*-"$edition-$abi.apk")
+              [[ ${#files[@]} == 1 && -f "${files[0]}" && ! -L "${files[0]}" ]]
+              cp "${files[0]}" verified/
+            done
+          done
+      - name: Sign with the public Android release key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.REVENERA_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.REVENERA_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keystore=$(mktemp "$RUNNER_TEMP/revenera.XXXXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "${KEYSTORE_BASE64:?Missing signing key}" | base64 --decode > "$keystore"
+          unset KEYSTORE_BASE64
+          mkdir signed
+          for apk in verified/*.apk; do
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign \
+              --ks "$keystore" --ks-type PKCS12 --ks-key-alias revenera \
+              --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD \
+              --v4-signing-enabled false --out "signed/${apk##*/}" "$apk"
+          done
+      - name: Verify installation certificate, alignment and checksums
+        working-directory: signed
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          # Public certificate fingerprint shared by FOSS and FCM since v1.6.4.
+          expected=0f687cceb417d1305f528c7f9955c1a277d79fd83a1a0fea0e9db00b9211509e
+          for apk in *.apk; do
+            "$tools/zipalign" -c 4 "$apk"
+            cert=$("$tools/apksigner" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u)
+            [[ "$cert" == "$expected" ]]
+          done
+          sha256sum *.apk | tee SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-${{ inputs.edition }}${{ inputs.no_dragon && '-no-dragon' || '' }}
+          path: signed/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
