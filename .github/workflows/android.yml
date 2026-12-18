@@ -66,7 +66,12 @@ jobs:
       - name: Prepare Android and Rust toolchains
         run: |
           flutter config --jdk-dir="$JAVA_HOME"
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ||
+                ! -x "$ANDROID_HOME/build-tools/36.0.0/aapt" ||
+                ! -f "$ANDROID_HOME/ndk/28.2.13676358/source.properties" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+              "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          fi
           rustup show
           flutter pub get --enforce-lockfile
       - name: Build and audit four unsigned APKs
@@ -117,7 +122,7 @@ jobs:
           SUFFIX: ${{ inputs.no_dragon && '-no-dragon' || '' }}
         run: |
           set -euo pipefail
-          sdkmanager "build-tools;36.0.0"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
           editions=("$EDITION")
           if [[ "$EDITION" == both ]]; then editions=(foss fcm); fi
           mkdir verified
